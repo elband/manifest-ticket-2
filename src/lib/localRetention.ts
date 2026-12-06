@@ -22,6 +22,7 @@ import { requestDeviceStatusReport } from "./api/deviceStatusReport";
 import { pruneAudit } from "./audit";
 import { facePhotoStore } from "./facePhotoStore";
 import {
+  archiveOldScanEvents,
   dateDaysAgo,
   getLocalScanEventIds,
   pruneFlightsBefore,
@@ -48,11 +49,57 @@ export interface RetentionResult {
 
 const NOTHING: RetentionResult = { ran: false, scans: 0, photos: 0, flights: 0, manifests: 0, audit: 0 };
 
+let inFlight: Promise<RetentionResult> | null = null;
+
 /**
- * Jalankan pembersihan (maks. 1x/hari kecuali `force`). Aman dipanggil di tiap
- * pembukaan halaman; kegagalan apa pun ditelan — ini hanya housekeeping.
+ * Jalankan pembersihan (maks. 1x/hari kecuali `force`). Aman dipanggil dari
+ * mana saja & kapan saja: pemanggilan yang datang saat pembersihan masih
+ * berjalan menunggu hasil yang sama (tidak jalan dua kali bersamaan).
+ * Kegagalan apa pun ditelan — ini hanya housekeeping.
  */
-export async function pruneSyncedLocalData(opts?: {
+export function pruneSyncedLocalData(opts?: {
+  force?: boolean;
+  days?: number;
+  now?: number;
+}): Promise<RetentionResult> {
+  if (inFlight) return inFlight;
+  inFlight = runPrune(opts).finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}
+
+/** Jeda cek penjadwal; pembersihannya sendiri tetap maks. 1x per tanggal. */
+export const HOUSEKEEPING_CHECK_MS = 60 * 60_000;
+
+/**
+ * Pembersihan harian untuk perangkat yang MENYALA TERUS (kiosk berhari-hari
+ * tanpa dimuat ulang): dulu arsip harian & pembersihan hanya jalan saat
+ * halaman dibuka, sehingga kiosk yang tak pernah di-reload tidak pernah
+ * dibersihkan. Cek tiap jam; yang benar-benar jalan hanya sekali per tanggal
+ * (penanda afvs.lastArchiveAt & afvs.lastRetentionAt), mis. jam pertama
+ * setelah tengah malam.
+ */
+export function startDailyHousekeeping(): () => void {
+  if (typeof window === "undefined") return () => {};
+  const run = () => {
+    try {
+      archiveOldScanEvents(1);
+    } catch (e) {
+      console.warn("[retensi] arsip harian gagal", e);
+    }
+    void pruneSyncedLocalData();
+  };
+  // Jeda awal singkat: biarkan halaman selesai dimuat dulu.
+  const first = window.setTimeout(run, 5_000);
+  const interval = window.setInterval(run, HOUSEKEEPING_CHECK_MS);
+  return () => {
+    window.clearTimeout(first);
+    window.clearInterval(interval);
+  };
+}
+
+async function runPrune(opts?: {
   force?: boolean;
   days?: number;
   now?: number;

@@ -199,3 +199,67 @@ describe("pembersihan data lokal yang sudah terkirim", () => {
     expect(getScanEventsArchive()[0].syncedAt).toBeTruthy();
   });
 });
+
+describe("penjadwal pembersihan harian (kiosk yang menyala terus)", () => {
+  let store: Map<string, string>;
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"] });
+    vi.setSystemTime(new Date(2026, 11, 6, 21, 0)); // 6 Des 21.00
+    photos.clear();
+    store = installWindow();
+    // window palsu installWindow tak punya setTimeout dkk. → pakai timer palsu global.
+    Object.assign(window, {
+      setTimeout: globalThis.setTimeout,
+      setInterval: globalThis.setInterval,
+      clearTimeout: globalThis.clearTimeout,
+      clearInterval: globalThis.clearInterval,
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+
+  it("jalan sendiri tanpa memuat ulang halaman, sekali per tanggal", async () => {
+    store.set(
+      "afvs.scanEventsArchive",
+      JSON.stringify([ev("lama-terkirim", 10, { syncedAt: iso(9) })]),
+    );
+    const { startDailyHousekeeping } = await import("../localRetention");
+    const stop = startDailyHousekeeping();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await flush();
+    expect(store.get("afvs.lastRetentionAt")).toBe("2026-12-06");
+    expect(JSON.parse(store.get("afvs.scanEventsArchive")!)).toEqual([]);
+
+    // Foto yatim baru = penanda apakah pembersihan berjalan lagi.
+    photos.set("yatim-baru", "jpg");
+
+    // Cek tiap jam di tanggal yang sama → tidak menjalankan ulang.
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    await flush();
+    expect(photos.has("yatim-baru")).toBe(true);
+
+    // Lewat tengah malam → cek jam berikutnya menjalankan pembersihan lagi.
+    await vi.advanceTimersByTimeAsync(3 * 60 * 60_000);
+    await flush();
+    expect(store.get("afvs.lastRetentionAt")).toBe("2026-12-07");
+    expect(photos.has("yatim-baru")).toBe(false);
+    stop();
+  });
+
+  it("dua pemanggilan bersamaan hanya menjalankan pembersihan sekali", async () => {
+    photos.set("yatim", "jpg");
+    const { pruneSyncedLocalData } = await import("../localRetention");
+    const [a, b] = await Promise.all([pruneSyncedLocalData(), pruneSyncedLocalData()]);
+    expect(a).toBe(b);
+    expect(a.photos).toBe(1);
+  });
+});
+
