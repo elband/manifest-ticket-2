@@ -146,6 +146,15 @@ model Device {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  // Laporan kondisi terakhir dari perangkat (POST /devices/status, ±15 menit
+  // sekali) — dipantau admin di halaman Perangkat. Kosong = belum pernah melapor.
+  storageBytes     Int?               // localStorage terpakai (byte)
+  storageLevel     String?  @db.VarChar(8) // ok | high | full
+  outboxPending    Int?               // scan yang belum terkirim ke server
+  facePhotoCount   Int?
+  facePhotoBytes   Int?
+  statusReportedAt DateTime?
+
   scanEvents   ScanEvent[]
   pasScans     PasScan[]
 

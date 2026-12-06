@@ -6,6 +6,7 @@ import {
   Ban,
   CheckCircle2,
   Clock,
+  HardDrive,
   Loader2,
   MapPin,
   MonitorSmartphone,
@@ -20,6 +21,7 @@ import {
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { cn } from "@/lib/utils";
+import { formatBytes } from "@/lib/storageUsage";
 import {
   ApiDevice,
   apiApproveDevice,
@@ -357,7 +359,14 @@ function DeviceGroup({
             return (
               <li
                 key={d.id}
-                className="flex flex-col gap-3 rounded-xl border border-hairline bg-surface p-3.5"
+                className={cn(
+                  "flex flex-col gap-3 rounded-xl border bg-surface p-3.5",
+                  d.status === "approved" && d.storageLevel === "full"
+                    ? "border-rose-300 ring-1 ring-rose-200 dark:border-rose-500/40 dark:ring-rose-500/20"
+                    : d.status === "approved" && d.storageLevel === "high"
+                      ? "border-amber-300 ring-1 ring-amber-200 dark:border-amber-500/40 dark:ring-amber-500/20"
+                      : "border-hairline",
+                )}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -402,6 +411,8 @@ function DeviceGroup({
                   </Info>
                 </dl>
 
+                {d.status === "approved" && <DeviceHealth d={d} />}
+
                 <div className="flex flex-wrap justify-end gap-2">
                   {onApprove && (
                     <ActionButton tone="primary" onClick={() => onApprove(d)}>
@@ -434,6 +445,71 @@ function DeviceGroup({
         </ul>
       )}
     </section>
+  );
+}
+
+const HEALTH_LEVEL: Record<"ok" | "high" | "full", { label: string; cls: string }> = {
+  ok: {
+    label: "Normal",
+    cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+  },
+  high: {
+    label: "Hampir penuh",
+    cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
+  },
+  full: {
+    label: "Penuh",
+    cls: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300",
+  },
+};
+
+/** Laporan lebih tua dari ini ditandai — perangkat mungkin mati/offline. */
+const REPORT_STALE_MS = 60 * 60_000;
+
+/**
+ * Kondisi terakhir yang dilaporkan perangkat (POST /devices/status, ±15 menit
+ * sekali): penyimpanan browser, antrean kirim, foto wajah.
+ */
+function DeviceHealth({ d }: { d: ApiDevice }) {
+  if (!d.statusReportedAt || d.storageBytes == null) {
+    return (
+      <p className="flex items-center gap-1.5 rounded-lg bg-surface-2 px-2.5 py-2 text-[11px] text-ink-muted ring-1 ring-hairline">
+        <HardDrive className="h-3.5 w-3.5 shrink-0" />
+        Belum melapor kondisi. Perangkat melapor otomatis ±15 menit sekali selama aplikasi terbuka.
+      </p>
+    );
+  }
+  const level = HEALTH_LEVEL[d.storageLevel ?? "ok"] ?? HEALTH_LEVEL.ok;
+  const stale = Date.now() - Date.parse(d.statusReportedAt) > REPORT_STALE_MS;
+  const pending = d.outboxPending ?? 0;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg bg-surface-2 px-2.5 py-2 text-[11px] ring-1 ring-hairline">
+      <span className="inline-flex items-center gap-1.5 text-ink-muted">
+        <HardDrive className="h-3.5 w-3.5 shrink-0" />
+        Penyimpanan
+        <span className="font-bold tabular-nums text-ink">{formatBytes(d.storageBytes)}</span>
+        <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-bold", level.cls)}>{level.label}</span>
+      </span>
+      <span className="text-ink-muted">
+        Belum terkirim{" "}
+        <span className={cn("font-bold tabular-nums", pending > 0 ? "text-amber-700 dark:text-amber-300" : "text-ink")}>
+          {pending}
+        </span>
+      </span>
+      {d.facePhotoCount != null && (
+        <span className="text-ink-muted">
+          Foto <span className="font-bold tabular-nums text-ink">{d.facePhotoCount}</span>
+          {d.facePhotoBytes ? ` · ${formatBytes(d.facePhotoBytes)}` : ""}
+        </span>
+      )}
+      <span
+        className={cn("ml-auto", stale ? "font-semibold text-amber-700 dark:text-amber-300" : "text-ink-subtle")}
+        title={new Date(d.statusReportedAt).toLocaleString("id-ID")}
+      >
+        Laporan {timeAgo(d.statusReportedAt)}
+        {stale ? " (lama)" : ""}
+      </span>
+    </div>
   );
 }
 

@@ -41,6 +41,7 @@ import {
   playFeedbackHaptic,
   playFeedbackSound,
   primeFeedbackAudio,
+  checkRemoteDuplicate,
   processScan,
 } from "@/lib/scanService";
 import { canManageFlights } from "@/lib/auth";
@@ -94,6 +95,8 @@ function ScanPageContent() {
   const searchParams = useSearchParams();
   const source = searchParams?.get("source");
   const inputRef = useRef<HTMLInputElement>(null);
+  /** Sedang menunggu cek duplikat server — Enter berikutnya diabaikan. */
+  const checkingRef = useRef(false);
   const [value, setValue] = useState("");
   const [session, setSession] = useState<SessionUser | null>(null);
   const [last, setLast] = useState<LastResult | null>(null);
@@ -167,7 +170,7 @@ function ScanPageContent() {
     }
   };
 
-  const submit = (rawInput?: string) => {
+  const submit = async (rawInput?: string) => {
     if (!session) return;
     const raw = rawInput ?? value;
     if (!raw.trim()) {
@@ -175,10 +178,16 @@ function ScanPageContent() {
       setTimeout(() => inputRef.current?.focus(), 0);
       return;
     }
+    // Cek duplikat ke server (±1,5 dtk maks) → tahan Enter ganda selama menunggu.
+    if (checkingRef.current) return;
+    checkingRef.current = true;
+    setValue("");
     setAwaitingScanner(false);
     let result: ReturnType<typeof processScan>;
     try {
-      result = processScan(raw, session.email);
+      // Sudah divalidasi di perangkat lain hari ini? (lihat checkRemoteDuplicate)
+      const remoteDuplicate = await checkRemoteDuplicate(raw).catch(() => null);
+      result = processScan(raw, session.email, { remoteDuplicate });
     } catch (e) {
       // Mis. penyimpanan browser penuh — dulu scan hilang tanpa reaksi.
       console.error("[scan] scan gagal diproses", e);
@@ -193,6 +202,8 @@ function ScanPageContent() {
       setValue("");
       setTimeout(() => inputRef.current?.focus(), 0);
       return;
+    } finally {
+      checkingRef.current = false;
     }
     const { outcome, event } = result;
     playFeedbackSound(outcome.status);

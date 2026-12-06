@@ -11,7 +11,7 @@ import { JwtService } from "@nestjs/jwt";
 import { createHash, randomInt } from "crypto";
 import { JwtPayload } from "../auth/auth.service";
 import { PrismaService } from "../prisma/prisma.service";
-import { ApproveDeviceDto, RegisterDeviceDto, UpdateDeviceDto } from "./dto";
+import { ApproveDeviceDto, DeviceStatusDto, RegisterDeviceDto, UpdateDeviceDto } from "./dto";
 
 export type DeviceStatus = "pending" | "approved" | "revoked";
 
@@ -39,6 +39,12 @@ const PUBLIC_SELECT = {
   approvedAt: true,
   createdAt: true,
   updatedAt: true,
+  storageBytes: true,
+  storageLevel: true,
+  outboxPending: true,
+  facePhotoCount: true,
+  facePhotoBytes: true,
+  statusReportedAt: true,
   _count: { select: { scanEvents: true } },
 } as const;
 
@@ -138,6 +144,29 @@ export class DevicesService {
       expiresAt: new Date(exp * 1000).toISOString(),
       device: info,
     };
+  }
+
+  /**
+   * Simpan laporan kondisi terakhir perangkat (penyimpanan browser, antrean
+   * kirim, foto). Hanya perangkat itu sendiri (token perangkat) yang melapor.
+   */
+  async reportStatus(user: JwtPayload, dto: DeviceStatusDto) {
+    if (user.kind !== "device") {
+      throw new ForbiddenException("Laporan kondisi hanya dikirim dengan token perangkat.");
+    }
+    await this.prisma.device.update({
+      where: { id: user.sub },
+      data: {
+        storageBytes: dto.storageBytes,
+        storageLevel: dto.storageLevel,
+        outboxPending: dto.outboxPending,
+        facePhotoCount: dto.facePhotoCount ?? null,
+        facePhotoBytes: dto.facePhotoBytes ?? null,
+        statusReportedAt: new Date(),
+        lastSeenAt: new Date(),
+      },
+    });
+    return { ok: true };
   }
 
   async list() {

@@ -141,4 +141,34 @@ describe("DevicesService", () => {
     const select = prisma.device.findMany.mock.calls[0][0].select;
     expect(select).not.toHaveProperty("secretHash");
   });
+  describe("reportStatus", () => {
+    const deviceUser = { sub: "dev1", kind: "device", role: "operator", station: "SCP1", email: "" } as never;
+    const dto = { storageBytes: 3_500_000, storageLevel: "high", outboxPending: 12, facePhotoCount: 4, facePhotoBytes: 90_000 } as never;
+
+    it("menyimpan laporan terakhir pada perangkat itu sendiri", async () => {
+      await expect(svc.reportStatus(deviceUser, dto)).resolves.toEqual({ ok: true });
+      const call = prisma.device.update.mock.calls[0][0];
+      expect(call.where).toEqual({ id: "dev1" });
+      expect(call.data).toMatchObject({
+        storageBytes: 3_500_000,
+        storageLevel: "high",
+        outboxPending: 12,
+        facePhotoCount: 4,
+        facePhotoBytes: 90_000,
+      });
+      expect(call.data.statusReportedAt).toBeInstanceOf(Date);
+    });
+
+    it("token petugas (bukan perangkat) → 403, tidak menyimpan apa pun", async () => {
+      const officer = { sub: "op1", role: "security", email: "a@b" } as never;
+      await expect(svc.reportStatus(officer, dto)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.device.update).not.toHaveBeenCalled();
+    });
+
+    it("daftar perangkat untuk admin ikut membawa laporan kondisi", async () => {
+      await svc.list();
+      const select = prisma.device.findMany.mock.calls[0][0].select;
+      expect(select).toMatchObject({ storageBytes: true, storageLevel: true, outboxPending: true, statusReportedAt: true });
+    });
+  });
 });

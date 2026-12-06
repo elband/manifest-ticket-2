@@ -141,15 +141,18 @@ export const ACTIVITY_CATALOG: Record<string, ActivityDef> = {
 /**
  * Tidak dicatat: scan boarding pass & keputusan identitas (sudah tersimpan di
  * tabel ScanEvent, ribuan/hari), cek kartu PAS (tabel PasScan), sinkron FIDS
- * otomatis tiap perangkat, dan polling token perangkat (tiap 30 dtk selama
- * menunggu izin).
+ * otomatis tiap perangkat, polling token perangkat (tiap 30 dtk selama
+ * menunggu izin), dan laporan kondisi perangkat (tiap ±15 menit; hasilnya
+ * sudah tersimpan di baris Device).
  */
 export const SKIPPED = new Set([
   "POST /scan-events",
+  "POST /scan-events/check",
   "PATCH /scan-events/:eventId/identity",
   "POST /pas/verify",
   "POST /flights/sync",
   "POST /devices/token",
+  "POST /devices/status",
 ]);
 
 /** Field body yang tak boleh ikut tersimpan, walau hanya namanya. */

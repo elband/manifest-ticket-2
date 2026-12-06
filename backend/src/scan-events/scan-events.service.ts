@@ -2,9 +2,9 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtPayload } from "../auth/auth.service";
-import { IdentityDecisionDto, ListScansQuery, PushScanDto } from "./dto";
+import { CheckDuplicateDto, IdentityDecisionDto, ListScansQuery, PushScanDto } from "./dto";
 import { manifestDedupKey } from "../common/manifest";
-import { naiveDayRange, witaDateKey, witaDayRange } from "../common/wita";
+import { OPS_TZ, naiveDayRange, witaDateKey, witaDayRange } from "../common/wita";
 
 // F-05: supervisor/admin boleh lintas-station; operator hanya station-nya.
 function isPrivileged(role: string): boolean {
@@ -22,6 +22,24 @@ function fit<T extends string | null | undefined>(value: T, max: number): T | st
 
 /** Panjang kolom ScanEvent di schema.prisma (String polos = VARCHAR(191)). */
 const COL = { short: 191, name: 255, raw: 512, message: 4000 } as const;
+
+function witaTime(at: Date): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: OPS_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(at);
+}
+
+/** Scan VALID sebelumnya untuk boarding pass yang sama (hasil cek duplikat). */
+export interface PriorValidScan {
+  eventId: string;
+  scannedAt: Date;
+  station: string;
+  deviceName: string | null;
+  operatorName: string | null;
+}
 
 @Injectable()
 export class ScanEventsService {
@@ -48,6 +66,60 @@ export class ScanEventsService {
     return this.push(op.id, { ...dto, station }, facePhotoPath, device.sub);
   }
 
+  /**
+   * Scan VALID pertama untuk barcode yang sama, di station yang sama, pada hari
+   * (WITA) yang sama — dari perangkat/petugas mana pun. Station dibedakan:
+   * scan di pemeriksaan keamanan lalu di lounge adalah alur sah, bukan duplikat.
+   */
+  async findPriorValid(
+    rawBarcode: string,
+    station: string | null,
+    at: Date,
+    excludeEventId?: string,
+  ): Promise<PriorValidScan | null> {
+    const raw = fit(rawBarcode.trim(), COL.raw);
+    const prior = await this.prisma.scanEvent.findFirst({
+      where: {
+        rawBarcode: raw,
+        resultStatus: "VALID_FLIGHT",
+        // Hari kalender WITA (bandara APT Pranoto), sama dengan kiosk.
+        scannedAt: witaDayRange(witaDateKey(at)),
+        ...(station ? { station } : {}),
+        ...(excludeEventId ? { NOT: { eventId: excludeEventId } } : {}),
+      },
+      orderBy: { scannedAt: "asc" },
+      select: {
+        eventId: true,
+        scannedAt: true,
+        station: true,
+        device: { select: { name: true } },
+        operator: { select: { name: true } },
+      },
+    });
+    if (!prior) return null;
+    return {
+      eventId: prior.eventId,
+      scannedAt: prior.scannedAt,
+      station: prior.station,
+      deviceName: prior.device?.name ?? null,
+      operatorName: prior.operator?.name ?? null,
+    };
+  }
+
+  /** POST /scan-events/check — jawaban untuk kiosk sebelum menyatakan valid. */
+  async checkDuplicate(user: JwtPayload, dto: CheckDuplicateDto) {
+    const station = user.station ?? dto.station ?? null;
+    const prior = await this.findPriorValid(dto.rawBarcode, station, new Date());
+    if (!prior) return { duplicate: false as const };
+    return {
+      duplicate: true as const,
+      scannedAt: prior.scannedAt.toISOString(),
+      station: prior.station,
+      deviceName: prior.deviceName,
+      operatorName: prior.operatorName,
+    };
+  }
+
   async push(
     operatorId: string,
     dto: PushScanDto,
@@ -58,6 +130,29 @@ export class ScanEventsService {
       where: { eventId: dto.eventId },
     });
     if (existing) return existing;
+
+    // Boarding pass yang sudah divalidasi di perangkat LAIN (station sama, hari
+    // sama) tapi tiba sebagai VALID — mis. perangkat ini sedang offline saat
+    // scan sehingga tak bisa bertanya ke server. Dicatat sebagai duplikat
+    // supaya laporan & manifest tidak menghitungnya dua kali.
+    if (dto.resultStatus === "VALID_FLIGHT") {
+      const prior = await this.findPriorValid(
+        dto.rawBarcode,
+        dto.station,
+        new Date(dto.scannedAt),
+        dto.eventId,
+      );
+      if (prior) {
+        const where = prior.deviceName ?? prior.operatorName ?? "perangkat lain";
+        dto = {
+          ...dto,
+          resultStatus: "DUPLICATE_SCAN",
+          message:
+            `Duplikat: boarding pass ini sudah divalidasi pukul ${witaTime(prior.scannedAt)} WITA di ${where}. ` +
+            `Perangkat ini sempat menampilkan "valid" karena belum terhubung ke server saat scan.`,
+        };
+      }
+    }
 
     // Resolve flight relation by flightNumber + tanggal (best-effort).
     // Prioritaskan station yang cocok; kalau tak ada, fallback tanpa station —

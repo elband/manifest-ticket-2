@@ -82,6 +82,7 @@ import {
   playFeedbackHaptic,
   playFeedbackSound,
   primeFeedbackAudio,
+  checkRemoteDuplicate,
   processScan,
   processScanWithFace,
 } from "@/lib/scanService";
@@ -938,11 +939,16 @@ export default function KioskPage() {
     }
     setPasOpen(false);
 
+    // Dua kiosk berdampingan: boarding pass yang VALID di sini ditanyakan dulu
+    // ke server — sudah divalidasi di kiosk lain hari ini? Maks ±1,5 dtk;
+    // offline/lambat → hasil lokal (server tetap menandai duplikatnya nanti).
+    const remoteDuplicate = await checkRemoteDuplicate(raw).catch(() => null);
+
     // === Mode KTP-first: nama boarding pass dicocokkan ke KTP yang sudah dipindai
     // di kamera utama. Tanpa capture wajah, tanpa modal KTP (inline). ===
     if (settings.ktpScanFirst) {
       try {
-        const { outcome, event } = processScan(raw, session.email);
+        const { outcome, event } = processScan(raw, session.email, { remoteDuplicate });
         const pending = pendingKtpRef.current;
         const expectedName = outcome.parsed?.passengerName ?? null;
         let finalStatus = outcome.status;
@@ -1154,8 +1160,8 @@ export default function KioskPage() {
 
     try {
       const { outcome, event } = captureEnabled
-        ? await processScanWithFace(raw, session.email, getFaceBlob)
-        : processScan(raw, session.email);
+        ? await processScanWithFace(raw, session.email, getFaceBlob, { remoteDuplicate })
+        : processScan(raw, session.email, { remoteDuplicate });
 
       // KTP hanya diverifikasi kalau boarding pass punya NAMA untuk dicocokkan.
       // Tanpa nama, tidak ada yang bisa dibandingkan → lewati (jangan paksa gagal).

@@ -11,11 +11,14 @@
  *
  * Yang dibuang: scan bertanda terkirim (atau scan uji) > RETENTION_DAYS hari,
  * plus foto wajahnya; flight yang berangkat > RETENTION_DAYS hari lalu beserta
- * manifest penumpangnya; catatan audit flight > 30 hari (maks. 1000). Yang TIDAK PERNAH dibuang: scan yang masih di antrean
- * kirim, dan scan tanpa tanda terkirim (mis. dibuat saat sinkron server mati).
+ * manifest penumpangnya; catatan audit flight > 30 hari (maks. 1000).
+ * Yang TIDAK PERNAH dibuang: scan yang masih di antrean kirim, scan tanpa
+ * tanda terkirim (mis. dibuat saat sinkron server mati), dan flight yang
+ * dibuat manual (hanya ada di perangkat).
  */
 
 import { getApiOutboxEventIds } from "./api/outbox";
+import { requestDeviceStatusReport } from "./api/deviceStatusReport";
 import { pruneAudit } from "./audit";
 import { facePhotoStore } from "./facePhotoStore";
 import {
@@ -107,5 +110,7 @@ export async function pruneSyncedLocalData(opts?: {
   } catch (e) {
     console.warn("[retensi] pembersihan data lokal gagal", e);
   }
+  // Admin memantau penyimpanan tiap perangkat → laporkan kondisi terbaru.
+  if (r.scans + r.photos + r.flights + r.manifests + r.audit > 0) requestDeviceStatusReport();
   return r;
 }

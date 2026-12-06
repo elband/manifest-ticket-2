@@ -23,7 +23,9 @@ import {
   attachFaceToQueued,
   enqueueScanPush,
   flushApiOutbox,
+  resolveStation,
 } from "./api/outbox";
+import { apiCheckDuplicateScan, isAuthed } from "./api/client";
 
 // Parser barcode dipindah ke ./barcode (modul murni, dapat di-unit-test).
 // Re-export agar API publik scanService.parseBarcode tetap kompatibel.
@@ -214,12 +216,69 @@ export function validateBarcode(raw: string): ValidationOutcome {
   };
 }
 
+/** Scan VALID sebelumnya di perangkat LAIN (jawaban server). */
+export interface RemoteDuplicate {
+  scannedAt: string;
+  deviceName: string | null;
+  operatorName: string | null;
+}
+
+/**
+ * Cek duplikat lintas perangkat: tanya server apakah boarding pass yang VALID
+ * di perangkat ini sudah divalidasi hari ini di perangkat lain (station sama).
+ * Dua kiosk berdampingan hanya tahu riwayatnya sendiri — tanpa ini satu
+ * boarding pass bisa lolos dua kali.
+ *
+ * Hanya bertanya bila cek lokal = VALID (penolakan lain tak butuh server).
+ * Offline / server lambat (> ±1,5 dtk) / belum login → null, kiosk tetap
+ * memakai hasil lokal; server menandai duplikatnya saat scan terkirim.
+ */
+export async function checkRemoteDuplicate(raw: string): Promise<RemoteDuplicate | null> {
+  if (typeof window === "undefined") return null;
+  if (!getSettings().apiSyncEnabled || !isAuthed()) return null;
+  const local = validateBarcode(raw);
+  if (local.status !== "VALID_FLIGHT" || local.flight?.isTest) return null;
+  const res = await apiCheckDuplicateScan((raw ?? "").trim(), resolveStation());
+  if (!res.ok || !res.data?.duplicate) return null;
+  return {
+    scannedAt: res.data.scannedAt,
+    deviceName: res.data.deviceName,
+    operatorName: res.data.operatorName,
+  };
+}
+
+/** Ubah hasil VALID lokal menjadi DUPLICATE karena sudah divalidasi di perangkat lain. */
+function asRemoteDuplicate(outcome: ValidationOutcome, dup: RemoteDuplicate): ValidationOutcome {
+  const { flight, parsed } = outcome;
+  const at = new Date(dup.scannedAt).toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const where = dup.deviceName ?? dup.operatorName ?? "perangkat lain";
+  return {
+    ...outcome,
+    status: "DUPLICATE_SCAN",
+    message: flight
+      ? `Duplicate scan: boarding pass ini valid untuk flight ${flight.flightNumber} hari ini (${flight.originAirport} -> ${flight.destinationAirport}, ${flight.gateOrCheckpoint}, seat ${parsed?.seatNumber ?? "—"}), tetapi sudah pernah di-scan pukul ${at} di ${where}.`
+      : `Duplicate scan: boarding pass ini sudah pernah di-scan pukul ${at} di ${where}.`,
+  };
+}
+
 export function processScan(
   raw: string,
   scannedBy: string,
-  opts?: { enqueueApiPush?: boolean },
+  opts?: {
+    enqueueApiPush?: boolean;
+    /** Hasil checkRemoteDuplicate — VALID lokal menjadi DUPLICATE_SCAN. */
+    remoteDuplicate?: RemoteDuplicate | null;
+  },
 ): { outcome: ValidationOutcome; event: ScanEvent } {
-  const outcome = validateBarcode(raw);
+  const localOutcome = validateBarcode(raw);
+  const outcome =
+    opts?.remoteDuplicate && localOutcome.status === "VALID_FLIGHT"
+      ? asRemoteDuplicate(localOutcome, opts.remoteDuplicate)
+      : localOutcome;
   // Scan pada penerbangan UJI: dicatat lokal saja — tidak ke Sikeren (billable)
   // maupun backend AFVS, agar data uji tak mencemari data operasional.
   const isTest = outcome.flight?.isTest === true;
@@ -304,12 +363,13 @@ export async function processScanWithFace(
   raw: string,
   scannedBy: string,
   getFaceBlob: () => Promise<Blob | null>,
-  options?: { timeoutMs?: number },
+  options?: { timeoutMs?: number; remoteDuplicate?: RemoteDuplicate | null },
 ): Promise<{ outcome: ValidationOutcome; event: ScanEvent }> {
   const timeoutMs = options?.timeoutMs ?? 300;
   // Tunda enqueue backend sampai foto wajah tersimpan (agar foto ikut ter-push).
   const { outcome, event } = processScan(raw, scannedBy, {
     enqueueApiPush: false,
+    remoteDuplicate: options?.remoteDuplicate,
   });
   try {
     const blob = await Promise.race([

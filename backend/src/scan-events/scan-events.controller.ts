@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -14,12 +15,13 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiConsumes, ApiTags } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
 import { diskStorage } from "multer";
 import { existsSync, mkdirSync } from "node:fs";
 import { extname, join } from "node:path";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { JwtPayload } from "../auth/auth.service";
-import { IdentityDecisionDto, ListScansQuery, PushScanDto } from "./dto";
+import { CheckDuplicateDto, IdentityDecisionDto, ListScansQuery, PushScanDto } from "./dto";
 import { ScanEventsService } from "./scan-events.service";
 import { witaDateKey } from "../common/wita";
 
@@ -70,6 +72,17 @@ export class ScanEventsController {
     const path = facePhoto ? facePhoto.path : null;
     if (req.user.kind === "device") return this.svc.pushFromDevice(req.user, dto, path);
     return this.svc.push(req.user.sub, dto, path);
+  }
+
+  /**
+   * Cek duplikat lintas perangkat sebelum kiosk menyatakan valid. Kiosk
+   * memanggil ini di setiap scan VALID (batas tunggu ±1,5 dtk di sisi kiosk).
+   */
+  @Post("check")
+  @HttpCode(200)
+  @Throttle({ default: { limit: 300, ttl: 60_000 } })
+  check(@Req() req: { user: JwtPayload }, @Body() dto: CheckDuplicateDto) {
+    return this.svc.checkDuplicate(req.user, dto);
   }
 
   @Get()

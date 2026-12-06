@@ -112,6 +112,26 @@ export class PushScanDto {
   ktpCapturedAt?: string;
 }
 
+/**
+ * Tanya server: apakah boarding pass ini sudah divalidasi hari ini (di
+ * perangkat mana pun pada station yang sama)? Dipanggil kiosk SEBELUM
+ * menyatakan "Berhasil", supaya dua kiosk berdampingan saling tahu.
+ */
+export class CheckDuplicateDto {
+  @ApiProperty()
+  @IsString()
+  @MaxLength(512)
+  rawBarcode!: string;
+
+  @ApiPropertyOptional({
+    description: "Station pemeriksa; diabaikan bila token membawa station (perangkat/petugas).",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  station?: string;
+}
+
 /** Keputusan petugas setelah membandingkan nama di card dengan KTP/SIM. */
 export class IdentityDecisionDto {
   @ApiProperty({ description: "true = identitas sesuai boarding pass" })

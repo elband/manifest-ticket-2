@@ -41,6 +41,15 @@ import { AppSettings, getSettings, saveSettings, subscribeSettings } from "@/lib
 import { applyTheme } from "@/lib/theme";
 import { previewFeedbackSound } from "@/lib/scanService";
 import { updateSession } from "@/lib/storage";
+import { facePhotoStore } from "@/lib/facePhotoStore";
+import { pruneSyncedLocalData, RETENTION_DAYS } from "@/lib/localRetention";
+import {
+  formatBytes,
+  getLocalStorageUsage,
+  LOCAL_STORAGE_LIMIT_BYTES,
+  type LocalStorageUsage,
+  type UsageGroupKey,
+} from "@/lib/storageUsage";
 import type { ScanResultStatus } from "@/lib/types";
 
 const STATION_LABEL: Record<string, string> = {
@@ -714,6 +723,7 @@ function DeviceSection() {
           </button>
         </div>
       </Row>
+      <StorageRow />
       <Row title="Kode perangkat" description="Sebutkan kode ini saat melapor ke IT.">
         <span className="font-mono text-sm font-semibold text-ink">{sum.deviceCode ?? "—"}</span>
       </Row>
@@ -721,6 +731,136 @@ function DeviceSection() {
         <span className="text-sm font-semibold text-ink">{app}</span>
       </Row>
     </Section>
+  );
+}
+
+const USAGE_COLOR: Record<UsageGroupKey, string> = {
+  outbox: "bg-amber-500",
+  scans: "bg-blue-500",
+  schedule: "bg-teal-500",
+  other: "bg-slate-400 dark:bg-slate-500",
+};
+
+const USAGE_LEVEL: Record<LocalStorageUsage["level"], { label: string; cls: string; hint: string }> = {
+  ok: {
+    label: "Normal",
+    cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200",
+    hint: "Data lama dibersihkan otomatis setiap hari.",
+  },
+  high: {
+    label: "Hampir penuh",
+    cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200",
+    hint: "Tekan Bersihkan data lama. Bila antrean kirim yang besar, pastikan perangkat tersambung ke server.",
+  },
+  full: {
+    label: "Penuh",
+    cls: "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-200",
+    hint: "Scan bisa gagal disimpan. Tekan Bersihkan data lama; bila antrean kirim yang besar, sambungkan ke server atau hubungi IT.",
+  },
+};
+
+/**
+ * Pemakaian penyimpanan browser per jenis data + foto wajah, dengan tombol
+ * pembersihan manual (aturannya sama dengan pembersihan harian otomatis).
+ */
+function StorageRow() {
+  const toast = useToast();
+  const [usage, setUsage] = useState<LocalStorageUsage | null>(null);
+  const [photos, setPhotos] = useState<{ count: number; bytes: number } | null>(null);
+  const [cleaning, setCleaning] = useState(false);
+
+  const refresh = useCallback(() => {
+    try {
+      setUsage(getLocalStorageUsage());
+    } catch {
+      setUsage(null);
+    }
+    void facePhotoStore.estimateUsage().then(setPhotos);
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    return subscribeApiOutbox(refresh);
+  }, [refresh]);
+
+  if (!usage) return null;
+  const level = USAGE_LEVEL[usage.level];
+  const pctOf = (bytes: number) => Math.min(100, (bytes / LOCAL_STORAGE_LIMIT_BYTES) * 100);
+
+  const clean = async () => {
+    setCleaning(true);
+    const r = await pruneSyncedLocalData({ force: true });
+    setCleaning(false);
+    refresh();
+    const parts = [
+      r.scans && `${r.scans} scan`,
+      r.photos && `${r.photos} foto`,
+      r.flights && `${r.flights} flight`,
+      r.manifests && `${r.manifests} manifest`,
+      r.audit && `${r.audit} catatan audit`,
+    ].filter(Boolean);
+    if (parts.length) toast.success(`Dibersihkan: ${parts.join(", ")}.`, "Penyimpanan");
+    else
+      toast.info(
+        `Tidak ada data lama. Yang dibersihkan: data yang sudah di server & lebih dari ${RETENTION_DAYS} hari.`,
+        "Penyimpanan",
+      );
+  };
+
+  return (
+    <div className="border-t border-hairline py-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-ink">Penyimpanan perangkat</p>
+          <p className="mt-0.5 text-xs text-ink-muted">{level.hint}</p>
+        </div>
+        <span className={cn("rounded-full px-2.5 py-1 text-xs font-bold", level.cls)}>{level.label}</span>
+      </div>
+
+      <p className="mt-3 text-sm text-ink">
+        <span className="text-lg font-extrabold tabular-nums">{formatBytes(usage.totalBytes)}</span>
+        <span className="text-ink-muted"> dari ±{formatBytes(LOCAL_STORAGE_LIMIT_BYTES)}</span>
+      </p>
+      <div
+        className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-surface-2 ring-1 ring-hairline"
+        role="img"
+        aria-label={`Penyimpanan terpakai ${formatBytes(usage.totalBytes)} dari sekitar ${formatBytes(LOCAL_STORAGE_LIMIT_BYTES)}`}
+      >
+        {usage.groups.map((g) =>
+          g.bytes > 0 ? (
+            <span key={g.key} className={USAGE_COLOR[g.key]} style={{ width: `${pctOf(g.bytes)}%` }} />
+          ) : null,
+        )}
+      </div>
+
+      <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
+        {usage.groups.map((g) => (
+          <div key={g.key} className="flex items-center justify-between gap-3">
+            <dt className="flex items-center gap-2 text-ink-muted">
+              <span aria-hidden className={cn("h-2 w-2 rounded-sm", USAGE_COLOR[g.key])} />
+              {g.label}
+            </dt>
+            <dd className="font-semibold tabular-nums text-ink">{formatBytes(g.bytes)}</dd>
+          </div>
+        ))}
+        <div className="flex items-center justify-between gap-3">
+          <dt className="flex items-center gap-2 text-ink-muted">
+            <span aria-hidden className="h-2 w-2 rounded-sm ring-1 ring-ink-subtle" />
+            Foto wajah (terpisah)
+          </dt>
+          <dd className="font-semibold tabular-nums text-ink">
+            {photos ? `${photos.count} · ${formatBytes(photos.bytes)}` : "—"}
+          </dd>
+        </div>
+      </dl>
+
+      <div className="mt-3 flex justify-end">
+        <button type="button" className={secondaryBtn} disabled={cleaning} onClick={clean}>
+          {cleaning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+          Bersihkan data lama
+        </button>
+      </div>
+    </div>
   );
 }
 

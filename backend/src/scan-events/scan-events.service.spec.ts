@@ -177,3 +177,83 @@ describe("ScanEventsService.pushFromDevice (token perangkat)", () => {
     expect(data.rawBarcode).toBe("M1X");
   });
 });
+
+describe("ScanEventsService — duplikat lintas perangkat", () => {
+  const RAW = "M1DOE/JOHN EABC123 BPNCGKGA 0123 340Y012A0001 100";
+  const prior = {
+    eventId: "ev-kiosk1",
+    scannedAt: new Date("2026-12-06T02:00:00.000Z"), // 10.00 WITA
+    station: "SCP2",
+    device: { name: "Kiosk 1" },
+    operator: { name: "Andi" },
+  };
+
+  function setup(found: typeof prior | null) {
+    const prisma = {
+      operator: { findUnique: jest.fn().mockResolvedValue({ id: "op1" }) },
+      flight: { findFirst: jest.fn().mockResolvedValue(null) },
+      flightPassenger: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
+      scanEvent: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(found),
+        create: jest.fn().mockImplementation(({ data }) => data),
+      },
+    };
+    return { prisma, svc: new ScanEventsService(prisma as never) };
+  }
+
+  const device2 = { sub: "dev2", kind: "device", role: "operator", station: "SCP2" } as never;
+
+  it("check: sudah divalidasi di kiosk lain → duplicate + jam & nama perangkat", async () => {
+    const { prisma, svc } = setup(prior);
+    const r = await svc.checkDuplicate(device2, { rawBarcode: RAW });
+    expect(r).toEqual({
+      duplicate: true,
+      scannedAt: "2026-12-06T02:00:00.000Z",
+      station: "SCP2",
+      deviceName: "Kiosk 1",
+      operatorName: "Andi",
+    });
+    const where = prisma.scanEvent.findFirst.mock.calls[0][0].where;
+    expect(where).toMatchObject({ rawBarcode: RAW, resultStatus: "VALID_FLIGHT", station: "SCP2" });
+    // rentang = satu hari kalender WITA
+    expect(where.scannedAt.gte.toISOString().endsWith("T16:00:00.000Z")).toBe(true);
+  });
+
+  it("check: belum pernah → duplicate false", async () => {
+    const { svc } = setup(null);
+    await expect(svc.checkDuplicate(device2, { rawBarcode: RAW })).resolves.toEqual({ duplicate: false });
+  });
+
+  it("push VALID yang sudah divalidasi perangkat lain → disimpan DUPLICATE_SCAN, manifest tak dihitung", async () => {
+    const { prisma, svc } = setup(prior);
+    await svc.pushFromDevice(
+      device2,
+      {
+        eventId: "ev-kiosk2",
+        rawBarcode: RAW,
+        resultStatus: "VALID_FLIGHT",
+        scannedAt: "2026-12-06T02:00:30.000Z",
+        station: "SCP2",
+        operatorId: "op1",
+        flightNumber: "GA123",
+      } as never,
+      null,
+    );
+    const data = prisma.scanEvent.create.mock.calls[0][0].data;
+    expect(data.resultStatus).toBe("DUPLICATE_SCAN");
+    expect(data.message).toContain("10.00.00 WITA di Kiosk 1");
+    expect(prisma.scanEvent.findFirst.mock.calls[0][0].where.NOT).toEqual({ eventId: "ev-kiosk2" });
+    expect(prisma.flightPassenger.create).not.toHaveBeenCalled();
+  });
+
+  it("push VALID pertama → tetap VALID", async () => {
+    const { prisma, svc } = setup(null);
+    await svc.pushFromDevice(
+      device2,
+      { eventId: "ev1", rawBarcode: RAW, resultStatus: "VALID_FLIGHT", scannedAt: "2026-12-06T02:00:30.000Z", station: "SCP2", operatorId: "op1" } as never,
+      null,
+    );
+    expect(prisma.scanEvent.create.mock.calls[0][0].data.resultStatus).toBe("VALID_FLIGHT");
+  });
+});

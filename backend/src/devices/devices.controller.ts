@@ -21,6 +21,7 @@ import { ClientMeta, DevicesService } from "./devices.service";
 import {
   ApproveDeviceDto,
   DeviceSecretDto,
+  DeviceStatusDto,
   RegisterDeviceDto,
   UpdateDeviceDto,
 } from "./dto";
@@ -52,6 +53,16 @@ export class DevicesController {
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
   token(@Body() dto: DeviceSecretDto, @Req() req: Request) {
     return this.svc.token(dto.secret, metaOf(req));
+  }
+
+  // Laporan kondisi dari perangkat itu sendiri (token perangkat), ±15 menit sekali.
+  @Post("status")
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  status(@Body() dto: DeviceStatusDto, @Req() req: { user: JwtPayload }) {
+    return this.svc.reportStatus(req.user, dto);
   }
 
   @Get()

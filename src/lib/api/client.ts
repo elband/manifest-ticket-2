@@ -535,6 +535,44 @@ export interface PasVerifyResult {
 const PAS_VERIFY_TIMEOUT_MS = 15_000;
 
 /** Cek kartu PAS dari isi QR-nya; backend yang mengambil halaman validasi. */
+/** Jawaban POST /scan-events/check. */
+export type ApiDuplicateCheck =
+  | { duplicate: false }
+  | {
+      duplicate: true;
+      scannedAt: string;
+      station: string;
+      deviceName: string | null;
+      operatorName: string | null;
+    };
+
+/**
+ * Tanya server apakah boarding pass ini sudah divalidasi hari ini di perangkat
+ * lain (station sama). Batas tunggu pendek — kiosk tak boleh tertahan jaringan.
+ */
+export async function apiCheckDuplicateScan(
+  rawBarcode: string,
+  station: string | null,
+  timeoutMs = 1500,
+): Promise<ApiResult<ApiDuplicateCheck>> {
+  try {
+    const res = await authedFetch(
+      "/scan-events/check",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rawBarcode, ...(station ? { station } : {}) }),
+      },
+      timeoutMs,
+    );
+    const body = await readJson(res);
+    if (!res.ok) return { ok: false, status: res.status, error: httpError(res.status, body) };
+    return { ok: true, status: res.status, data: body as ApiDuplicateCheck };
+  } catch (e) {
+    return { ok: false, error: errMsg(e) };
+  }
+}
+
 export async function apiVerifyPas(input: {
   raw: string;
   operatorId?: string | null;
@@ -1246,6 +1284,13 @@ export interface ApiDevice {
   createdAt: string;
   updatedAt: string;
   scanCount: number;
+  /** Laporan kondisi terakhir dari perangkat (null = belum pernah melapor). */
+  storageBytes?: number | null;
+  storageLevel?: "ok" | "high" | "full" | null;
+  outboxPending?: number | null;
+  facePhotoCount?: number | null;
+  facePhotoBytes?: number | null;
+  statusReportedAt?: string | null;
 }
 
 async function deviceRequest<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {

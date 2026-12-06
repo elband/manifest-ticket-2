@@ -1,5 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
+import { Type } from "class-transformer";
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from "class-validator";
 
 /** Secret 256-bit (base64url) buatan perangkat; disimpan server hanya sebagai hash. */
 const SECRET_RULE = /^[A-Za-z0-9_-]{43,128}$/;
@@ -32,6 +43,46 @@ export class ApproveDeviceDto {
   @MinLength(1)
   @MaxLength(32)
   station!: string;
+}
+
+/** Batas atas wajar — Int MySQL (±2,1 GB) & mencegah nilai sampah. */
+const MAX_BYTES = 2_000_000_000;
+
+/** Laporan kondisi perangkat (dikirim berkala oleh perangkat itu sendiri). */
+export class DeviceStatusDto {
+  @ApiProperty({ example: 1_234_567, description: "localStorage terpakai (byte)" })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(MAX_BYTES)
+  storageBytes!: number;
+
+  @ApiProperty({ enum: ["ok", "high", "full"] })
+  @IsIn(["ok", "high", "full"])
+  storageLevel!: "ok" | "high" | "full";
+
+  @ApiProperty({ example: 0, description: "Scan yang belum terkirim ke server" })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(10_000_000)
+  outboxPending!: number;
+
+  @ApiPropertyOptional({ example: 12 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(10_000_000)
+  facePhotoCount?: number;
+
+  @ApiPropertyOptional({ example: 480_000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(MAX_BYTES)
+  facePhotoBytes?: number;
 }
 
 export class UpdateDeviceDto {
