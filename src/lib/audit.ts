@@ -20,9 +20,38 @@ export function getAuditEvents(): FlightAuditEvent[] {
   }
 }
 
+/** Batas catatan audit di perangkat — dulu tanpa batas & ikut memenuhi kuota. */
+export const AUDIT_MAX = 1000;
+export const AUDIT_KEEP_DAYS = 30;
+
 function saveAll(list: FlightAuditEvent[]) {
   if (!isBrowser()) return;
-  window.localStorage.setItem(KEY, JSON.stringify(list));
+  const capped = list.length > AUDIT_MAX ? list.slice(0, AUDIT_MAX) : list;
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(capped));
+  } catch {
+    // Penyimpanan penuh: audit hanya catatan informasi — simpan yang terbaru
+    // saja, dan jangan pernah menggagalkan halaman/aksi pemanggil.
+    try {
+      window.localStorage.setItem(KEY, JSON.stringify(capped.slice(0, 50)));
+    } catch {
+      /* abaikan */
+    }
+  }
+}
+
+/** Buang catatan audit > AUDIT_KEEP_DAYS hari / di luar AUDIT_MAX. */
+export function pruneAudit(now = Date.now()): number {
+  const list = getAuditEvents();
+  const cutoff = now - AUDIT_KEEP_DAYS * 86_400_000;
+  const keep = list
+    .filter((a) => {
+      const t = Date.parse(a.at);
+      return !Number.isFinite(t) || t >= cutoff;
+    })
+    .slice(0, AUDIT_MAX);
+  if (keep.length < list.length) saveAll(keep);
+  return list.length - keep.length;
 }
 
 export function recordAudit(input: {

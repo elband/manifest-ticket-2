@@ -95,30 +95,64 @@ function recentOnly(events: ScanEvent[]): ScanEvent[] {
  * bisa memenuhi kuota (arsip s/d ribuan scan + antrean kirim), lalu SETIAP
  * scan gagal disimpan tanpa reaksi apa pun di layar.
  *
- * Yang dibuang hanya salinan lokal untuk tampilan riwayat: arsip scan, lalu
- * scan event lebih lama dari 2 hari. Antrean kirim ke server (data yang belum
- * terkirim) TIDAK disentuh. Mengembalikan true bila ada yang dibuang.
+ * Yang dibuang hanya salinan lokal yang juga ada di server, dari yang paling
+ * tidak penting: arsip scan, scan > 2 hari, catatan audit flight, lalu flight
+ * (beserta manifest penumpangnya) yang berangkat sebelum kemarin. Antrean
+ * kirim ke server (data yang belum terkirim) TIDAK disentuh. Mengembalikan
+ * true bila ada yang dibuang.
  */
 export function freeLocalStorageSpace(): boolean {
   if (!isBrowser()) return false;
   let freed = false;
-  if (window.localStorage.getItem(KEYS.scanEventsArchive) !== null) {
-    window.localStorage.removeItem(KEYS.scanEventsArchive);
-    invalidate(KEYS.scanEventsArchive);
-    freed = true;
-  }
-  const events = read<ScanEvent[]>(KEYS.scanEvents, []);
-  const recent = recentOnly(events);
-  if (recent.length < events.length) {
+  // Tulis versi yang LEBIH KECIL langsung (bukan lewat write(), supaya tidak
+  // memanggil fungsi ini lagi secara rekursif).
+  const shrink = (key: string, value: unknown) => {
     try {
-      window.localStorage.setItem(KEYS.scanEvents, JSON.stringify(recent));
-      cache.set(KEYS.scanEvents, recent);
+      window.localStorage.setItem(key, JSON.stringify(value));
+      cache.set(key, value);
       freed = true;
     } catch {
       /* versi lebih kecil pun tak muat — biarkan pemanggil melapor penuh */
     }
+  };
+  const drop = (key: string) => {
+    if (window.localStorage.getItem(key) === null) return;
+    window.localStorage.removeItem(key);
+    invalidate(key);
+    freed = true;
+  };
+
+  drop(KEYS.scanEventsArchive);
+  const events = read<ScanEvent[]>(KEYS.scanEvents, []);
+  const recent = recentOnly(events);
+  if (recent.length < events.length) shrink(KEYS.scanEvents, recent);
+  drop(KEYS.audit);
+
+  const flights = read<Flight[]>(KEYS.flights, []);
+  const keepFlights = recentFlights(flights);
+  if (keepFlights.length < flights.length) shrink(KEYS.flights, keepFlights);
+  const store = read<Record<string, PassengerRecord[]>>(KEYS.manifests, {});
+  const keptManifests = manifestsFor(store, keepFlights);
+  if (Object.keys(keptManifests).length < Object.keys(store).length) {
+    shrink(KEYS.manifests, keptManifests);
   }
   return freed;
+}
+
+/** Flight yang disimpan saat penyimpanan penuh: berangkat kemarin atau sesudahnya. */
+function recentFlights(flights: Flight[]): Flight[] {
+  const minDate = dateDaysAgo(1);
+  return flights.filter((f) => !f.departureDate || f.departureDate >= minDate);
+}
+
+function manifestsFor(
+  store: Record<string, PassengerRecord[]>,
+  flights: Flight[],
+): Record<string, PassengerRecord[]> {
+  const ids = new Set(flights.map((f) => f.id));
+  const kept: Record<string, PassengerRecord[]> = {};
+  for (const [id, list] of Object.entries(store)) if (ids.has(id)) kept[id] = list;
+  return kept;
 }
 
 function write<T>(key: string, value: T) {
@@ -134,8 +168,16 @@ function write<T>(key: string, value: T) {
     if (!isQuotaError(e)) throw e;
   }
   freeLocalStorageSpace();
-  // Yang sedang ditulis daftar scan itu sendiri → ikut diringkas.
-  const retry = key === KEYS.scanEvents ? (recentOnly(value as ScanEvent[]) as T) : value;
+  // Data yang sedang ditulis ikut diringkas dengan aturan yang sama.
+  let retry: T = value;
+  if (key === KEYS.scanEvents) retry = recentOnly(value as ScanEvent[]) as T;
+  else if (key === KEYS.flights) retry = recentFlights(value as Flight[]) as T;
+  else if (key === KEYS.manifests) {
+    retry = manifestsFor(
+      value as Record<string, PassengerRecord[]>,
+      read<Flight[]>(KEYS.flights, []),
+    ) as T;
+  }
   try {
     save(retry);
   } catch (e) {
@@ -274,6 +316,36 @@ export function updateFlight(id: string, patch: Partial<Flight>) {
 
 export function deleteFlight(id: string) {
   saveFlights(getFlights().filter((f) => f.id !== id));
+}
+
+/**
+ * Buang flight yang berangkat sebelum `minDate` (YYYY-MM-DD) beserta manifest
+ * penumpangnya, plus manifest milik flight yang sudah tidak ada. Kiosk hanya
+ * memvalidasi flight hari ini & semuanya juga tersimpan di server; tanpa ini
+ * jadwal FIDS harian + manifest (satu baris per penumpang VALID) menumpuk
+ * terus sampai penyimpanan browser penuh.
+ */
+export function pruneFlightsBefore(minDate: string): { flights: number; manifests: number } {
+  if (!isBrowser()) return { flights: 0, manifests: 0 };
+  const all = getFlights();
+  const keep = all.filter((f) => !f.departureDate || f.departureDate >= minDate);
+  if (keep.length < all.length) write(KEYS.flights, keep);
+
+  const keepIds = new Set(keep.map((f) => f.id));
+  const store = getManifestStore();
+  const ids = Object.keys(store);
+  const kept: ManifestStore = {};
+  for (const id of ids) if (keepIds.has(id)) kept[id] = store[id];
+  const droppedManifests = ids.length - Object.keys(kept).length;
+  if (droppedManifests > 0) write(KEYS.manifests, kept);
+  return { flights: all.length - keep.length, manifests: droppedManifests };
+}
+
+/** YYYY-MM-DD `days` hari sebelum hari ini (tanggal lokal perangkat). */
+export function dateDaysAgo(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 /* Manifest penumpang per-flight (afvs.manifests) — dataset kanonik lokal yang

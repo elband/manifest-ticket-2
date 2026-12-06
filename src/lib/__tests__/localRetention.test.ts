@@ -98,7 +98,7 @@ describe("pembersihan data lokal yang sudah terkirim", () => {
 
     const r = await pruneSyncedLocalData();
 
-    expect(r).toEqual({ ran: true, scans: 2, photos: 3 });
+    expect(r).toMatchObject({ ran: true, scans: 2, photos: 3 });
     expect(getScanEvents().map((e) => e.id)).toEqual(["baru-terkirim", "lama-belum-terkirim"]);
     expect(getScanEventsArchive()).toEqual([]);
     expect([...photos.keys()].sort()).toEqual(["baru-terkirim", "lama-belum-terkirim"]);
@@ -116,6 +116,43 @@ describe("pembersihan data lokal yang sudah terkirim", () => {
 
     expect(r.scans).toBe(0);
     expect(photos.has("antre")).toBe(true);
+  });
+
+  it("flight lama beserta manifestnya & audit lama ikut dibersihkan", async () => {
+    const { dateDaysAgo } = await import("../storage");
+    const flight = (id: string, daysAgo: number) => ({
+      id,
+      flightNumber: id.toUpperCase(),
+      departureDate: dateDaysAgo(daysAgo),
+      status: "CLOSED",
+    });
+    store.set(
+      "afvs.flights",
+      JSON.stringify([flight("hariini", 0), flight("minggulalu", 6), flight("bulanlalu", 30)]),
+    );
+    store.set(
+      "afvs.manifests",
+      JSON.stringify({ hariini: [{ dedupKey: "a" }], bulanlalu: [{ dedupKey: "b" }], yatim: [{ dedupKey: "c" }] }),
+    );
+    store.set(
+      "afvs.flightAuditEvents",
+      JSON.stringify([
+        { id: "baru", flightId: "hariini", at: iso(1) },
+        { id: "lama", flightId: "bulanlalu", at: iso(40) },
+      ]),
+    );
+    const { pruneSyncedLocalData } = await import("../localRetention");
+    const { getFlights, getFlightManifest } = await import("../storage");
+
+    const r = await pruneSyncedLocalData();
+
+    expect(r).toMatchObject({ flights: 1, manifests: 2, audit: 1 });
+    expect(getFlights().map((f) => f.id)).toEqual(["hariini", "minggulalu"]);
+    expect(getFlightManifest("hariini")).toHaveLength(1);
+    expect(getFlightManifest("bulanlalu")).toHaveLength(0);
+    expect(JSON.parse(store.get("afvs.flightAuditEvents")!).map((a: { id: string }) => a.id)).toEqual([
+      "baru",
+    ]);
   });
 
   it("hanya sekali sehari kecuali dipaksa", async () => {

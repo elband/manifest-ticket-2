@@ -10,13 +10,20 @@
  * bulan terus menumpuk data (dulu sampai penyimpanan penuh & scan gagal).
  *
  * Yang dibuang: scan bertanda terkirim (atau scan uji) > RETENTION_DAYS hari,
- * plus foto wajahnya. Yang TIDAK PERNAH dibuang: scan yang masih di antrean
+ * plus foto wajahnya; flight yang berangkat > RETENTION_DAYS hari lalu beserta
+ * manifest penumpangnya; catatan audit flight > 30 hari (maks. 1000). Yang TIDAK PERNAH dibuang: scan yang masih di antrean
  * kirim, dan scan tanpa tanda terkirim (mis. dibuat saat sinkron server mati).
  */
 
 import { getApiOutboxEventIds } from "./api/outbox";
+import { pruneAudit } from "./audit";
 import { facePhotoStore } from "./facePhotoStore";
-import { getLocalScanEventIds, removeSyncedScanEventsBefore } from "./storage";
+import {
+  dateDaysAgo,
+  getLocalScanEventIds,
+  pruneFlightsBefore,
+  removeSyncedScanEventsBefore,
+} from "./storage";
 
 export const RETENTION_DAYS = 7;
 const LAST_RUN_KEY = "afvs.lastRetentionAt";
@@ -30,7 +37,13 @@ export interface RetentionResult {
   ran: boolean;
   scans: number;
   photos: number;
+  /** Flight (beserta manifest penumpangnya) yang berangkat > RETENTION_DAYS lalu. */
+  flights: number;
+  manifests: number;
+  audit: number;
 }
+
+const NOTHING: RetentionResult = { ran: false, scans: 0, photos: 0, flights: 0, manifests: 0, audit: 0 };
 
 /**
  * Jalankan pembersihan (maks. 1x/hari kecuali `force`). Aman dipanggil di tiap
@@ -41,24 +54,38 @@ export async function pruneSyncedLocalData(opts?: {
   days?: number;
   now?: number;
 }): Promise<RetentionResult> {
-  if (typeof window === "undefined") return { ran: false, scans: 0, photos: 0 };
+  if (typeof window === "undefined") return NOTHING;
   const today = todayKey();
   try {
-    if (!opts?.force && window.localStorage.getItem(LAST_RUN_KEY) === today) {
-      return { ran: false, scans: 0, photos: 0 };
-    }
+    if (!opts?.force && window.localStorage.getItem(LAST_RUN_KEY) === today) return NOTHING;
   } catch {
-    return { ran: false, scans: 0, photos: 0 };
+    return NOTHING;
   }
 
   const days = opts?.days ?? RETENTION_DAYS;
   const cutoff = (opts?.now ?? Date.now()) - days * 86_400_000;
-  let scans = 0;
-  let photos = 0;
+  const r: RetentionResult = { ...NOTHING, ran: true };
+
+  // Tiap bagian berdiri sendiri: gagal di satu bagian tak menahan yang lain.
+  try {
+    // Flight yang berangkat > `days` hari lalu + manifest penumpangnya. Kiosk
+    // hanya memvalidasi flight hari ini; jadwal & manifest ada di server.
+    const f = pruneFlightsBefore(dateDaysAgo(days));
+    r.flights = f.flights;
+    r.manifests = f.manifests;
+  } catch (e) {
+    console.warn("[retensi] pembersihan flight gagal", e);
+  }
+  try {
+    r.audit = pruneAudit(opts?.now);
+  } catch (e) {
+    console.warn("[retensi] pembersihan audit gagal", e);
+  }
+
   try {
     const queued = getApiOutboxEventIds();
     const removed = removeSyncedScanEventsBefore(cutoff, queued);
-    scans = removed.length;
+    r.scans = removed.length;
 
     // Foto: milik scan yang barusan dibuang, ATAU yatim (scannya sudah tidak
     // ada di perangkat — mis. arsip dibuang saat penyimpanan penuh) selama
@@ -70,7 +97,7 @@ export async function pruneSyncedLocalData(opts?: {
       if (removedIds.has(id) || !local.has(id)) {
         try {
           await facePhotoStore.delete(id);
-          photos += 1;
+          r.photos += 1;
         } catch {
           /* lanjut ke foto berikutnya */
         }
@@ -80,5 +107,5 @@ export async function pruneSyncedLocalData(opts?: {
   } catch (e) {
     console.warn("[retensi] pembersihan data lokal gagal", e);
   }
-  return { ran: true, scans, photos };
+  return r;
 }

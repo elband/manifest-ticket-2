@@ -70,6 +70,31 @@ describe("penyimpanan browser penuh", () => {
     expect(getScanEvents().map((e) => e.id)).toEqual(["baru"]);
   });
 
+  it("penuh oleh manifest & flight lama → dibuang, scan baru tetap tersimpan", async () => {
+    const store = installQuotaStorage(11_000);
+    const { dateDaysAgo } = await import("../storage");
+    store.set(
+      "afvs.flights",
+      JSON.stringify([
+        { id: "lama", flightNumber: "GA1", departureDate: dateDaysAgo(20) },
+        { id: "hariini", flightNumber: "GA2", departureDate: dateDaysAgo(0) },
+      ]),
+    );
+    store.set(
+      "afvs.manifests",
+      JSON.stringify({ lama: [{ dedupKey: "x", note: "m".repeat(8_000) }], hariini: [] }),
+    );
+    store.set("afvs.flightAuditEvents", JSON.stringify([{ id: "a", note: "n".repeat(1_500) }]));
+    const { addScanEvent, getScanEvents, getFlights } = await import("../storage");
+
+    addScanEvent(ev("baru", now, 2_000));
+
+    expect(getScanEvents().map((e) => e.id)).toEqual(["baru"]);
+    expect(getFlights().map((f) => f.id)).toEqual(["hariini"]);
+    expect(JSON.parse(store.get("afvs.manifests")!)).toEqual({ hariini: [] });
+    expect(store.has("afvs.flightAuditEvents")).toBe(false);
+  });
+
   it("tetap tak muat → StorageFullError dengan pesan jelas (bukan error diam)", async () => {
     installQuotaStorage(1_000);
     const { addScanEvent, StorageFullError } = await import("../storage");
