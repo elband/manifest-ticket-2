@@ -139,10 +139,22 @@ export function freeLocalStorageSpace(): boolean {
   return freed;
 }
 
-/** Flight yang disimpan saat penyimpanan penuh: berangkat kemarin atau sesudahnya. */
+/**
+ * Flight yang salinannya juga dikirim ke server: hasil tarik FIDS (id
+ * "fids-…", dikirim ke POST /flights/sync) dan flight uji (memang hanya
+ * lokal & sementara). Flight yang dibuat MANUAL di menu Jadwal hanya ada di
+ * perangkat ini → tidak pernah dibersihkan otomatis.
+ */
+function isServerCopiedFlight(f: Flight): boolean {
+  return f.id.startsWith("fids-") || f.isTest === true;
+}
+
+/** Flight yang disimpan saat penyimpanan penuh: berangkat kemarin atau sesudahnya, atau dibuat manual. */
 function recentFlights(flights: Flight[]): Flight[] {
   const minDate = dateDaysAgo(1);
-  return flights.filter((f) => !f.departureDate || f.departureDate >= minDate);
+  return flights.filter(
+    (f) => !isServerCopiedFlight(f) || !f.departureDate || f.departureDate >= minDate,
+  );
 }
 
 function manifestsFor(
@@ -328,7 +340,7 @@ export function deleteFlight(id: string) {
 export function pruneFlightsBefore(minDate: string): { flights: number; manifests: number } {
   if (!isBrowser()) return { flights: 0, manifests: 0 };
   const all = getFlights();
-  const keep = all.filter((f) => !f.departureDate || f.departureDate >= minDate);
+  const keep = all.filter((f) => !isServerCopiedFlight(f) || !f.departureDate || f.departureDate >= minDate);
   if (keep.length < all.length) write(KEYS.flights, keep);
 
   const keepIds = new Set(keep.map((f) => f.id));

@@ -128,17 +128,27 @@ describe("pembersihan data lokal yang sudah terkirim", () => {
     });
     store.set(
       "afvs.flights",
-      JSON.stringify([flight("hariini", 0), flight("minggulalu", 6), flight("bulanlalu", 30)]),
+      JSON.stringify([
+        flight("fids-kb-hariini", 0),
+        flight("fids-kb-minggulalu", 6),
+        flight("fids-kb-bulanlalu", 30),
+        flight("flt_manual", 30), // dibuat manual → hanya di perangkat, jangan dibuang
+      ]),
     );
     store.set(
       "afvs.manifests",
-      JSON.stringify({ hariini: [{ dedupKey: "a" }], bulanlalu: [{ dedupKey: "b" }], yatim: [{ dedupKey: "c" }] }),
+      JSON.stringify({
+        "fids-kb-hariini": [{ dedupKey: "a" }],
+        "fids-kb-bulanlalu": [{ dedupKey: "b" }],
+        flt_manual: [{ dedupKey: "m" }],
+        yatim: [{ dedupKey: "c" }],
+      }),
     );
     store.set(
       "afvs.flightAuditEvents",
       JSON.stringify([
-        { id: "baru", flightId: "hariini", at: iso(1) },
-        { id: "lama", flightId: "bulanlalu", at: iso(40) },
+        { id: "baru", flightId: "fids-kb-hariini", at: iso(1) },
+        { id: "lama", flightId: "fids-kb-bulanlalu", at: iso(40) },
       ]),
     );
     const { pruneSyncedLocalData } = await import("../localRetention");
@@ -147,9 +157,10 @@ describe("pembersihan data lokal yang sudah terkirim", () => {
     const r = await pruneSyncedLocalData();
 
     expect(r).toMatchObject({ flights: 1, manifests: 2, audit: 1 });
-    expect(getFlights().map((f) => f.id)).toEqual(["hariini", "minggulalu"]);
-    expect(getFlightManifest("hariini")).toHaveLength(1);
-    expect(getFlightManifest("bulanlalu")).toHaveLength(0);
+    expect(getFlights().map((f) => f.id)).toEqual(["fids-kb-hariini", "fids-kb-minggulalu", "flt_manual"]);
+    expect(getFlightManifest("fids-kb-hariini")).toHaveLength(1);
+    expect(getFlightManifest("fids-kb-bulanlalu")).toHaveLength(0);
+    expect(getFlightManifest("flt_manual")).toHaveLength(1);
     expect(JSON.parse(store.get("afvs.flightAuditEvents")!).map((a: { id: string }) => a.id)).toEqual([
       "baru",
     ]);

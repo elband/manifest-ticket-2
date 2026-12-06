@@ -76,13 +76,14 @@ describe("penyimpanan browser penuh", () => {
     store.set(
       "afvs.flights",
       JSON.stringify([
-        { id: "lama", flightNumber: "GA1", departureDate: dateDaysAgo(20) },
-        { id: "hariini", flightNumber: "GA2", departureDate: dateDaysAgo(0) },
+        { id: "fids-kb-lama", flightNumber: "GA1", departureDate: dateDaysAgo(20) },
+        { id: "fids-kb-hariini", flightNumber: "GA2", departureDate: dateDaysAgo(0) },
+        { id: "flt_manual", flightNumber: "GA3", departureDate: dateDaysAgo(20) },
       ]),
     );
     store.set(
       "afvs.manifests",
-      JSON.stringify({ lama: [{ dedupKey: "x", note: "m".repeat(8_000) }], hariini: [] }),
+      JSON.stringify({ "fids-kb-lama": [{ dedupKey: "x", note: "m".repeat(8_000) }], "fids-kb-hariini": [] }),
     );
     store.set("afvs.flightAuditEvents", JSON.stringify([{ id: "a", note: "n".repeat(1_500) }]));
     const { addScanEvent, getScanEvents, getFlights } = await import("../storage");
@@ -90,8 +91,9 @@ describe("penyimpanan browser penuh", () => {
     addScanEvent(ev("baru", now, 2_000));
 
     expect(getScanEvents().map((e) => e.id)).toEqual(["baru"]);
-    expect(getFlights().map((f) => f.id)).toEqual(["hariini"]);
-    expect(JSON.parse(store.get("afvs.manifests")!)).toEqual({ hariini: [] });
+    // Flight manual tidak ada di server → tetap disimpan walau lama.
+    expect(getFlights().map((f) => f.id)).toEqual(["fids-kb-hariini", "flt_manual"]);
+    expect(JSON.parse(store.get("afvs.manifests")!)).toEqual({ "fids-kb-hariini": [] });
     expect(store.has("afvs.flightAuditEvents")).toBe(false);
   });
 
