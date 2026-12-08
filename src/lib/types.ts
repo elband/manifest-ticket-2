@@ -43,6 +43,8 @@ export interface Flight {
    *  hasil pemetaan remark FIDS. Hanya CLOSED/ACTIVE manual yang dipertahankan
    *  saat merge FIDS; CLOSED dari FIDS boleh dibuka lagi bila FIDS aktif. */
   manualStatus?: boolean;
+  /** Remark FIDS terakhir (mis. "Departed"); kosong untuk flight manual. */
+  fidsRemark?: string | null;
   createdAt: string;
   updatedAt: string;
 }

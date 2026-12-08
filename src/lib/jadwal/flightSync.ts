@@ -19,26 +19,25 @@ import { HOME_IATA, JadwalKeberangkatan, expectedPaxFor } from "./types";
 /**
  * remark FIDS → FlightStatus (mode pos pendataan / "hybrid").
  *
- *  - Cancelled/Batal           → CANCELLED (final)
- *  - Check-in Closed/Open      → OPEN (konter check-in, bukan gate)
- *  - Departured/Closed/Tutup   → CLOSED (pesawat sudah berangkat / gate tutup)
- *  - selain itu (Check In Open, Estimate, Boarding, Delay, Scheduled, …)
- *    → OPEN, supaya boarding pass bisa di-scan di pos pemeriksaan SELAMA flight
- *      masih hidup di papan FIDS. Penutupan mengikuti FIDS ("Departured"),
- *      dengan pengaman waktu STD+closeAfter di getEffectiveFlightStatus bila
- *      FIDS belum sempat melapor.
+ *  - Cancelled/Batal                  → CANCELLED (final)
+ *  - Departed/Departured/Berangkat    → CLOSED (pesawat SUDAH berangkat)
+ *  - selain itu (Check In Open/Closed, Counter/Gate Closed, Boarding, Final
+ *    Call, Estimate, Delay, Scheduled, …) → OPEN.
+ *
+ * Hanya "sudah berangkat" yang menutup. Dulu setiap remark berisi "closed" /
+ * "tutup" ikut menutup flight — mis. "Gate Closed"/"Counter Closed" ±45 menit
+ * sebelum berangkat — sehingga penumpang yang masih lewat SCP ditolak "flight
+ * tidak aktif" lalu diterima lagi saat remark berganti (kasus QG423, 8 Des
+ * 2026). Pengaman waktunya tetap: STD + closeAfter di getEffectiveFlightStatus.
  */
 export function mapRemarkStatus(remark: string | null): FlightStatus {
   const s = (remark ?? "").toLowerCase();
   if (s.includes("cancel") || s.includes("batal")) return "CANCELLED";
-  // "Check-in Closed" / "Check In Tutup" = konter check-in tutup, BUKAN gate:
-  // penumpang justru sedang melewati SCP menuju ruang tunggu → tetap OPEN.
-  if (/check[\s-]*in/.test(s)) return "OPEN";
   if (
-    s.includes("depart") ||
-    s.includes("berangkat") ||
-    s.includes("closed") ||
-    s.includes("tutup")
+    s.includes("depart") || // Departed, Departured
+    s.includes("berangkat") || // Berangkat, Sudah Berangkat
+    s.includes("take off") ||
+    s.includes("airborne")
   )
     return "CLOSED";
   return "OPEN";
@@ -84,6 +83,7 @@ export function keberangkatanToFlight(j: JadwalKeberangkatan): Flight {
     departureTime: j.jam,
     gateOrCheckpoint: checkpoint,
     status: mapRemarkStatus(j.remark),
+    fidsRemark: j.remark,
     expectedPax: expectedPaxFor(j.capacity, j.aircraftType),
     createdAt: now,
     updatedAt: now,

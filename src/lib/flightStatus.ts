@@ -121,11 +121,18 @@ export function getEffectiveFlightStatus(
   }
 
   if (flight.status === "CLOSED") {
+    // Sebutkan penutup yang sebenarnya — dulu selalu "manual oleh supervisor",
+    // padahal flight hasil FIDS bisa tertutup karena remark FIDS.
+    const byFids = !flight.manualStatus && !!flight.fidsRemark;
     return {
       status: "CLOSED",
       reason: "MANUAL",
       minutesFromDeparture,
-      description: "Ditutup manual oleh supervisor.",
+      description: flight.manualStatus
+        ? "Ditutup manual oleh supervisor."
+        : byFids
+          ? `Ditutup oleh FIDS (remark: ${flight.fidsRemark}).`
+          : "Flight berstatus ditutup.",
     };
   }
 
