@@ -24,6 +24,8 @@ import {
   flushApiOutbox,
   getApiOutboxSummary,
   describeApiOutbox,
+  describeFailureReason,
+  getApiOutboxFailureReasons,
   type ApiOutboxItem,
 } from "../api/outbox";
 import { setSession } from "../storage";
@@ -348,3 +350,43 @@ describe("alasan antrean tertahan (indikator header)", () => {
     expect(getApiOutboxSummary().blocked).toBeNull();
   });
 });
+
+describe("alasan gagal kirim", () => {
+  beforeEach(() => {
+    installFakeWindow();
+    tokenRef.value = "tok";
+    pushMock.mockReset();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("dikelompokkan per alasan; yang ditolak server di atas, terbanyak dulu", async () => {
+    for (const id of ["a", "b", "c", "d", "e"]) enqueueScanPush(scan(`scn_${id}`));
+    pushMock.mockImplementation(async (fields: { eventId: string }) =>
+      fields.eventId === "scn_e"
+        ? { ok: false, status: 503, error: "HTTP 503" }
+        : { ok: false, status: 400, error: "Petugas pada scan ini tidak dikenal server." },
+    );
+    for (let i = 0; i < 5; i++) await flushApiOutbox();
+
+    const reasons = getApiOutboxFailureReasons();
+    expect(reasons[0]).toEqual({
+      kind: "failed",
+      status: 400,
+      error: "Petugas pada scan ini tidak dikenal server.",
+      count: 4,
+    });
+    expect(reasons[1]).toMatchObject({ kind: "pending", status: 503, count: 1 });
+    expect(describeFailureReason(reasons[0])).toBe(
+      "4× ditolak [400] Petugas pada scan ini tidak dikenal server.",
+    );
+    expect(describeFailureReason({ kind: "pending", status: null, error: "offline", count: 2 })).toBe(
+      "2× dicoba ulang [jaringan] offline",
+    );
+  });
+
+  it("antrean tanpa percobaan gagal → tidak ada alasan", () => {
+    enqueueScanPush(scan("scn_baru"));
+    expect(getApiOutboxFailureReasons()).toEqual([]);
+  });
+});
+

@@ -68,6 +68,20 @@ export class DeviceStatusDto {
   @Max(10_000_000)
   outboxPending!: number;
 
+  @ApiPropertyOptional({ example: 3, description: "Bagian antrean yang ditolak server" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(10_000_000)
+  outboxFailed?: number;
+
+  @ApiPropertyOptional({ example: "3× ditolak [400] Petugas pada scan ini tidak dikenal server." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(600)
+  outboxFailReason?: string;
+
   @ApiPropertyOptional({ example: 12 })
   @IsOptional()
   @Type(() => Number)

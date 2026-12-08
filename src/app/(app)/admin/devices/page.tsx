@@ -482,6 +482,7 @@ function DeviceHealth({ d }: { d: ApiDevice }) {
   const level = HEALTH_LEVEL[d.storageLevel ?? "ok"] ?? HEALTH_LEVEL.ok;
   const stale = Date.now() - Date.parse(d.statusReportedAt) > REPORT_STALE_MS;
   const pending = d.outboxPending ?? 0;
+  const failed = d.outboxFailed ?? 0;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg bg-surface-2 px-2.5 py-2 text-[11px] ring-1 ring-hairline">
       <span className="inline-flex items-center gap-1.5 text-ink-muted">
@@ -495,6 +496,9 @@ function DeviceHealth({ d }: { d: ApiDevice }) {
         <span className={cn("font-bold tabular-nums", pending > 0 ? "text-amber-700 dark:text-amber-300" : "text-ink")}>
           {pending}
         </span>
+        {failed > 0 && (
+          <span className="font-semibold text-rose-700 dark:text-rose-300"> ({failed} ditolak server)</span>
+        )}
       </span>
       {d.facePhotoCount != null && (
         <span className="text-ink-muted">
@@ -509,6 +513,12 @@ function DeviceHealth({ d }: { d: ApiDevice }) {
         Laporan {timeAgo(d.statusReportedAt)}
         {stale ? " (lama)" : ""}
       </span>
+      {pending > 0 && d.outboxFailReason && (
+        <p className="w-full break-words border-t border-hairline pt-1.5 text-ink-muted">
+          <span className="font-semibold text-ink">Alasan: </span>
+          {d.outboxFailReason}
+        </p>
+      )}
     </div>
   );
 }

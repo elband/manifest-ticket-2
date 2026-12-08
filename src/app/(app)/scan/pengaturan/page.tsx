@@ -33,7 +33,9 @@ import {
   ApiOutboxSummary,
   describeApiOutbox,
   flushApiOutbox,
+  getApiOutboxFailureReasons,
   getApiOutboxSummary,
+  type OutboxFailureReason,
   retryAllApiFailed,
   subscribeApiOutbox,
 } from "@/lib/api/outbox";
@@ -669,13 +671,18 @@ function appLabel(): string {
 function DeviceSection() {
   const toast = useToast();
   const [sum, setSum] = useState<ApiOutboxSummary | null>(null);
+  const [reasons, setReasons] = useState<OutboxFailureReason[]>([]);
   const [sending, setSending] = useState(false);
   const [app, setApp] = useState("—");
 
   useEffect(() => {
     setApp(appLabel());
-    setSum(getApiOutboxSummary());
-    return subscribeApiOutbox(() => setSum(getApiOutboxSummary()));
+    const refresh = () => {
+      setSum(getApiOutboxSummary());
+      setReasons(getApiOutboxFailureReasons());
+    };
+    refresh();
+    return subscribeApiOutbox(refresh);
   }, []);
 
   if (!sum) return null;
@@ -723,6 +730,7 @@ function DeviceSection() {
           </button>
         </div>
       </Row>
+      {waiting > 0 && <OutboxReasons pending={sum.pending} failed={sum.failed} reasons={reasons} />}
       <StorageRow />
       <Row title="Kode perangkat" description="Sebutkan kode ini saat melapor ke IT.">
         <span className="font-mono text-sm font-semibold text-ink">{sum.deviceCode ?? "—"}</span>
@@ -731,6 +739,72 @@ function DeviceSection() {
         <span className="text-sm font-semibold text-ink">{app}</span>
       </Row>
     </Section>
+  );
+}
+
+/**
+ * Kenapa scan belum terkirim: dipisah antara yang masih dicoba ulang otomatis
+ * (gangguan jaringan/server) dan yang DITOLAK server & berhenti dicoba — yang
+ * terakhir tidak akan berkurang sendiri.
+ */
+function OutboxReasons({
+  pending,
+  failed,
+  reasons,
+}: {
+  pending: number;
+  failed: number;
+  reasons: OutboxFailureReason[];
+}) {
+  return (
+    <div className="-mt-1 border-t border-hairline pb-3 pt-3">
+      <p className="text-xs text-ink-muted">
+        <span className="font-semibold tabular-nums text-ink">{pending}</span> menunggu dikirim ·{" "}
+        <span
+          className={cn(
+            "font-semibold tabular-nums",
+            failed > 0 ? "text-rose-700 dark:text-rose-300" : "text-ink",
+          )}
+        >
+          {failed}
+        </span>{" "}
+        ditolak server
+      </p>
+      {reasons.length > 0 && (
+        <ul className="mt-2 space-y-1.5">
+          {reasons.map((r) => (
+            <li
+              key={`${r.kind}|${r.status}|${r.error}`}
+              className="flex items-start gap-2 rounded-lg bg-surface-2 px-2.5 py-2 text-xs ring-1 ring-hairline"
+            >
+              <span
+                className={cn(
+                  "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                  r.kind === "failed"
+                    ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+                    : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
+                )}
+              >
+                {r.kind === "failed" ? "Ditolak" : "Dicoba ulang"}
+              </span>
+              <span className="min-w-0 flex-1 text-ink">
+                <span className="font-mono text-[11px] text-ink-muted">
+                  {r.status === null ? "jaringan" : r.status}
+                </span>{" "}
+                {r.error}
+              </span>
+              <span className="shrink-0 font-bold tabular-nums text-ink">{r.count}×</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {failed > 0 && (
+        <p className="mt-2 text-xs text-ink-muted">
+          Data yang ditolak server berhenti dicoba otomatis. “Kirim sekarang” mencobanya sekali
+          lagi; bila tetap ditolak, laporkan alasan di atas ke IT.
+        </p>
+      )}
+    </div>
   );
 }
 

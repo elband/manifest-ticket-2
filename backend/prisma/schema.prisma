@@ -151,6 +151,8 @@ model Device {
   storageBytes     Int?               // localStorage terpakai (byte)
   storageLevel     String?  @db.VarChar(8) // ok | high | full
   outboxPending    Int?               // scan yang belum terkirim ke server
+  outboxFailed     Int?               // bagian dari outboxPending yang DITOLAK server (berhenti dicoba)
+  outboxFailReason String?  @db.VarChar(600) // ringkasan alasan gagal kirim, terbanyak dulu
   facePhotoCount   Int?
   facePhotoBytes   Int?
   statusReportedAt DateTime?

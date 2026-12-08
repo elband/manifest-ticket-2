@@ -12,7 +12,7 @@
 import { facePhotoStore } from "../facePhotoStore";
 import { getLocalStorageUsage } from "../storageUsage";
 import { getApiBase, getDeviceToken } from "./client";
-import { getApiOutboxSummary } from "./outbox";
+import { describeFailureReason, getApiOutboxFailureReasons, getApiOutboxSummary } from "./outbox";
 
 /** Jeda laporan berkala. */
 export const REPORT_INTERVAL_MS = 15 * 60_000;
@@ -23,18 +23,28 @@ export interface DeviceStatusPayload {
   storageBytes: number;
   storageLevel: "ok" | "high" | "full";
   outboxPending: number;
+  /** Bagian dari outboxPending yang ditolak server & berhenti dicoba. */
+  outboxFailed: number;
+  /** Ringkasan alasan gagal kirim (terbanyak dulu); kosong bila tak ada. */
+  outboxFailReason?: string;
   facePhotoCount: number;
   facePhotoBytes: number;
 }
+
+/** Batas kolom Device.outboxFailReason di server. */
+const FAIL_REASON_MAX = 600;
 
 export async function collectDeviceStatus(): Promise<DeviceStatusPayload> {
   const usage = getLocalStorageUsage();
   const outbox = getApiOutboxSummary();
   const photos = await facePhotoStore.estimateUsage().catch(() => ({ count: 0, bytes: 0 }));
+  const reasons = getApiOutboxFailureReasons(3).map(describeFailureReason).join("; ");
   return {
     storageBytes: Math.round(usage.totalBytes),
     storageLevel: usage.level,
     outboxPending: outbox.pending + outbox.failed,
+    outboxFailed: outbox.failed,
+    ...(reasons ? { outboxFailReason: reasons.slice(0, FAIL_REASON_MAX) } : {}),
     facePhotoCount: photos.count,
     facePhotoBytes: Math.round(photos.bytes),
   };

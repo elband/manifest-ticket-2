@@ -1288,6 +1288,10 @@ export interface ApiDevice {
   storageBytes?: number | null;
   storageLevel?: "ok" | "high" | "full" | null;
   outboxPending?: number | null;
+  /** Bagian outboxPending yang ditolak server (berhenti dicoba). */
+  outboxFailed?: number | null;
+  /** Ringkasan alasan gagal kirim, mis. "3× ditolak [400] …; 2× dicoba ulang [jaringan] …". */
+  outboxFailReason?: string | null;
   facePhotoCount?: number | null;
   facePhotoBytes?: number | null;
   statusReportedAt?: string | null;

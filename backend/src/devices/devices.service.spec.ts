@@ -143,7 +143,7 @@ describe("DevicesService", () => {
   });
   describe("reportStatus", () => {
     const deviceUser = { sub: "dev1", kind: "device", role: "operator", station: "SCP1", email: "" } as never;
-    const dto = { storageBytes: 3_500_000, storageLevel: "high", outboxPending: 12, facePhotoCount: 4, facePhotoBytes: 90_000 } as never;
+    const dto = { storageBytes: 3_500_000, storageLevel: "high", outboxPending: 12, outboxFailed: 3, outboxFailReason: " 3× ditolak [400] Petugas tidak dikenal server. ", facePhotoCount: 4, facePhotoBytes: 90_000 } as never;
 
     it("menyimpan laporan terakhir pada perangkat itu sendiri", async () => {
       await expect(svc.reportStatus(deviceUser, dto)).resolves.toEqual({ ok: true });
@@ -153,6 +153,8 @@ describe("DevicesService", () => {
         storageBytes: 3_500_000,
         storageLevel: "high",
         outboxPending: 12,
+        outboxFailed: 3,
+        outboxFailReason: "3× ditolak [400] Petugas tidak dikenal server.",
         facePhotoCount: 4,
         facePhotoBytes: 90_000,
       });

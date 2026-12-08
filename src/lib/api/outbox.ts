@@ -211,6 +211,44 @@ function notify() {
   window.dispatchEvent(new CustomEvent("afvs:api-outbox"));
 }
 
+/** Satu kelompok alasan kenapa data antrean belum terkirim. */
+export interface OutboxFailureReason {
+  /** failed = ditolak server & berhenti dicoba; pending = masih dicoba ulang. */
+  kind: "failed" | "pending";
+  /** HTTP status terakhir; null = gangguan jaringan / timeout. */
+  status: number | null;
+  error: string;
+  count: number;
+}
+
+/**
+ * Kelompokkan data antrean yang sudah pernah gagal menurut alasannya, terbanyak
+ * dulu. Tanpa ini angka "belum terkirim" yang tak kunjung turun tidak bisa
+ * dijelaskan tanpa membuka console di perangkat.
+ */
+export function getApiOutboxFailureReasons(limit = 5): OutboxFailureReason[] {
+  const groups = new Map<string, OutboxFailureReason>();
+  for (const q of readQueue()) {
+    if (!q.lastError) continue; // belum pernah dicoba
+    const kind = q.status === "failed" ? "failed" : "pending";
+    const status = q.lastStatus ?? null;
+    const key = `${kind}|${status ?? "-"}|${q.lastError}`;
+    const g = groups.get(key);
+    if (g) g.count += 1;
+    else groups.set(key, { kind, status, error: q.lastError, count: 1 });
+  }
+  return [...groups.values()]
+    .sort((a, b) => (a.kind === b.kind ? b.count - a.count : a.kind === "failed" ? -1 : 1))
+    .slice(0, limit);
+}
+
+/** "12× ditolak [400] Petugas … tidak dikenal server." — ringkas untuk laporan. */
+export function describeFailureReason(r: OutboxFailureReason): string {
+  const code = r.status === null ? "jaringan" : String(r.status);
+  const head = r.kind === "failed" ? "ditolak" : "dicoba ulang";
+  return `${r.count}× ${head} [${code}] ${r.error}`;
+}
+
 export function getApiOutboxSummary(): ApiOutboxSummary {
   const queue = readQueue();
   const meta = readMeta();
