@@ -484,16 +484,27 @@ export async function apiDecideIdentity(
   eventId: string,
   decision: { match: boolean; decidedAt: string; auto?: boolean },
 ): Promise<ApiResult<unknown>> {
+  const path = `/scan-events/${encodeURIComponent(eventId)}/identity`;
+  const init: RequestInit = {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(decision),
+  };
   try {
-    const res = await authedFetch(
-      `/scan-events/${encodeURIComponent(eventId)}/identity`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(decision),
-      },
-      PUSH_TIMEOUT_MS,
-    );
+    // Utamakan token PERANGKAT: scan kiosk tercatat atas perangkat & station-
+    // nya, sedangkan petugas yang login bisa sudah berganti / ber-station lain
+    // → dengan token petugas server menjawab 404 dan keputusan tertahan.
+    // Ditolak juga (mis. scan dulu dikirim dari perangkat lain) → coba sekali
+    // dengan token petugas.
+    const deviceToken = getDeviceToken();
+    let res: Response | null = null;
+    if (deviceToken) {
+      res = await fetchWithToken(path, deviceToken, init, PUSH_TIMEOUT_MS);
+      if (res.status === 401) window.dispatchEvent(new CustomEvent("afvs:device-recheck"));
+    }
+    if (!res || (!res.ok && [401, 403, 404].includes(res.status) && getToken())) {
+      res = await authedFetch(path, init, PUSH_TIMEOUT_MS);
+    }
     const body = await readJson(res);
     if (!res.ok) return { ok: false, status: res.status, error: httpError(res.status, body) };
     return { ok: true, status: res.status, data: body };

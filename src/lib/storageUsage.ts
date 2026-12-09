@@ -7,10 +7,23 @@
  */
 
 /**
- * Batas umum localStorage di Chromium ±5 MB per situs (dihitung 2 byte per
- * karakter, UTF-16). Batas pastinya tergantung browser; ini acuan tampilan.
+ * Batas localStorage per situs, dihitung seperti di bawah (2 byte per karakter,
+ * UTF-16). Chromium (kiosk Lubuntu, aplikasi desktop Electron, Chrome Android)
+ * membolehkan 10 MiB; Firefox & Safari ±5 MiB. Dulu 5 MiB dipakai untuk semua
+ * → kiosk Chromium sudah "Hampir penuh" di 3,5 MB padahal baru ±35%.
  */
-export const LOCAL_STORAGE_LIMIT_BYTES = 5 * 1024 * 1024;
+export const LOCAL_STORAGE_LIMIT_BYTES = 10 * 1024 * 1024;
+export const LOCAL_STORAGE_LIMIT_BYTES_OTHER = 5 * 1024 * 1024;
+
+export function localStorageLimitBytes(
+  ua: string = typeof navigator !== "undefined" ? navigator.userAgent : "",
+): number {
+  // Chromium & turunannya (Chrome, Edge, Electron) menyebut "Chrome/" di UA;
+  // Safari & Firefox tidak.
+  return /Chrome\/|Chromium\/|Electron\//.test(ua)
+    ? LOCAL_STORAGE_LIMIT_BYTES
+    : LOCAL_STORAGE_LIMIT_BYTES_OTHER;
+}
 
 export type UsageGroupKey = "outbox" | "scans" | "schedule" | "other";
 
@@ -24,7 +37,9 @@ export interface LocalStorageUsage {
   totalBytes: number;
   /** Urutan tetap (bukan diurutkan ukuran) supaya warna & posisi stabil. */
   groups: UsageGroup[];
-  /** Perkiraan tingkat penuh terhadap LOCAL_STORAGE_LIMIT_BYTES. */
+  /** Batas yang dipakai (tergantung browser, lihat localStorageLimitBytes). */
+  limitBytes: number;
+  /** Perkiraan tingkat penuh terhadap limitBytes. */
   level: "ok" | "high" | "full";
 }
 
@@ -46,7 +61,10 @@ function groupOf(key: string): UsageGroupKey {
   return "other";
 }
 
-export function getLocalStorageUsage(storage: Storage = window.localStorage): LocalStorageUsage {
+export function getLocalStorageUsage(
+  storage: Storage = window.localStorage,
+  limitBytes: number = localStorageLimitBytes(),
+): LocalStorageUsage {
   const bytes: Record<UsageGroupKey, number> = { outbox: 0, scans: 0, schedule: 0, other: 0 };
   for (let i = 0; i < storage.length; i++) {
     const key = storage.key(i);
@@ -55,9 +73,10 @@ export function getLocalStorageUsage(storage: Storage = window.localStorage): Lo
     bytes[groupOf(key)] += (key.length + value.length) * 2;
   }
   const totalBytes = bytes.outbox + bytes.scans + bytes.schedule + bytes.other;
-  const ratio = totalBytes / LOCAL_STORAGE_LIMIT_BYTES;
+  const ratio = totalBytes / limitBytes;
   return {
     totalBytes,
+    limitBytes,
     groups: (Object.keys(GROUP_LABEL) as UsageGroupKey[]).map((key) => ({
       key,
       label: GROUP_LABEL[key],

@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { formatBytes, getLocalStorageUsage, LOCAL_STORAGE_LIMIT_BYTES } from "../storageUsage";
+import {
+  formatBytes,
+  getLocalStorageUsage,
+  LOCAL_STORAGE_LIMIT_BYTES,
+  LOCAL_STORAGE_LIMIT_BYTES_OTHER,
+  localStorageLimitBytes,
+} from "../storageUsage";
 
 function fakeStorage(entries: Record<string, string>): Storage {
   const keys = Object.keys(entries);
@@ -35,10 +41,23 @@ describe("pemakaian penyimpanan perangkat", () => {
     expect(u.level).toBe("ok");
   });
 
-  it("tingkat penuh: ≥70% hampir penuh, ≥90% penuh", () => {
-    const chars = (ratio: number) => "x".repeat(Math.floor((LOCAL_STORAGE_LIMIT_BYTES * ratio) / 2));
-    expect(getLocalStorageUsage(fakeStorage({ a: chars(0.75) })).level).toBe("high");
-    expect(getLocalStorageUsage(fakeStorage({ a: chars(0.95) })).level).toBe("full");
+  it("tingkat penuh: ≥70% hampir penuh, ≥90% penuh (terhadap batas browser)", () => {
+    const L = LOCAL_STORAGE_LIMIT_BYTES;
+    const chars = (ratio: number) => "x".repeat(Math.floor((L * ratio) / 2));
+    expect(getLocalStorageUsage(fakeStorage({ a: chars(0.75) }), L).level).toBe("high");
+    expect(getLocalStorageUsage(fakeStorage({ a: chars(0.95) }), L).level).toBe("full");
+  });
+
+  it("Chromium (kiosk/desktop/Android) 10 MB; Firefox & Safari 5 MB", () => {
+    expect(localStorageLimitBytes("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")).toBe(10 * 1024 * 1024);
+    expect(localStorageLimitBytes("Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0 Electron/33.0 SIPANDAI-Desktop/0.1.4")).toBe(LOCAL_STORAGE_LIMIT_BYTES);
+    expect(localStorageLimitBytes("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0")).toBe(LOCAL_STORAGE_LIMIT_BYTES_OTHER);
+    expect(localStorageLimitBytes("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1")).toBe(LOCAL_STORAGE_LIMIT_BYTES_OTHER);
+  });
+
+  it("kiosk SCP2 dengan 4,1 MB di Chromium → Normal (dulu terhitung Hampir penuh)", () => {
+    const chars = "x".repeat(Math.floor((4.1 * 1024 * 1024) / 2));
+    expect(getLocalStorageUsage(fakeStorage({ a: chars }), LOCAL_STORAGE_LIMIT_BYTES).level).toBe("ok");
   });
 
   it("format ukuran", () => {

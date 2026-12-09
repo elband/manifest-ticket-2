@@ -48,7 +48,6 @@ import { pruneSyncedLocalData, RETENTION_DAYS } from "@/lib/localRetention";
 import {
   formatBytes,
   getLocalStorageUsage,
-  LOCAL_STORAGE_LIMIT_BYTES,
   type LocalStorageUsage,
   type UsageGroupKey,
 } from "@/lib/storageUsage";
@@ -859,7 +858,7 @@ function StorageRow() {
 
   if (!usage) return null;
   const level = USAGE_LEVEL[usage.level];
-  const pctOf = (bytes: number) => Math.min(100, (bytes / LOCAL_STORAGE_LIMIT_BYTES) * 100);
+  const pctOf = (bytes: number) => Math.min(100, (bytes / usage.limitBytes) * 100);
 
   const clean = async () => {
     setCleaning(true);
@@ -893,12 +892,12 @@ function StorageRow() {
 
       <p className="mt-3 text-sm text-ink">
         <span className="text-lg font-extrabold tabular-nums">{formatBytes(usage.totalBytes)}</span>
-        <span className="text-ink-muted"> dari ±{formatBytes(LOCAL_STORAGE_LIMIT_BYTES)}</span>
+        <span className="text-ink-muted"> dari ±{formatBytes(usage.limitBytes)}</span>
       </p>
       <div
         className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-surface-2 ring-1 ring-hairline"
         role="img"
-        aria-label={`Penyimpanan terpakai ${formatBytes(usage.totalBytes)} dari sekitar ${formatBytes(LOCAL_STORAGE_LIMIT_BYTES)}`}
+        aria-label={`Penyimpanan terpakai ${formatBytes(usage.totalBytes)} dari sekitar ${formatBytes(usage.limitBytes)}`}
       >
         {usage.groups.map((g) =>
           g.bytes > 0 ? (
