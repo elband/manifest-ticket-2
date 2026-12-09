@@ -103,11 +103,25 @@ describe("ScanEventsService.decideIdentity", () => {
   });
 
   it("operator station lain → 404", async () => {
-    prisma.scanEvent.findUnique.mockResolvedValue(validEvent({ station: "CGK" }));
+    prisma.scanEvent.findUnique.mockResolvedValue(validEvent({ station: "CGK", operatorId: "op9" }));
     await expect(
       svc.decideIdentity("ev1", { match: false, decidedAt }, operator),
     ).rejects.toThrow(NotFoundException);
     expect(prisma.scanEvent.update).not.toHaveBeenCalled();
+  });
+
+  it("petugas yang melakukan scan boleh walau station akunnya beda (scan kiosk ber-station perangkat)", async () => {
+    // Scan kiosk BLUESKY tercatat station perangkat; akun petugas ber-station AAP.
+    prisma.scanEvent.findUnique.mockResolvedValue(validEvent({ station: "BLUESKY", operatorId: "op1" }));
+    await svc.decideIdentity("ev1", { match: true, decidedAt }, operator);
+    expect(prisma.scanEvent.update).toHaveBeenCalled();
+  });
+
+  it("perangkat yang mengirim scan boleh mencatat keputusannya", async () => {
+    const device = { sub: "dev1", kind: "device", role: "operator", station: "SCP2" } as never;
+    prisma.scanEvent.findUnique.mockResolvedValue(validEvent({ station: "BLUESKY", deviceId: "dev1" }));
+    await svc.decideIdentity("ev1", { match: true, decidedAt }, device);
+    expect(prisma.scanEvent.update).toHaveBeenCalled();
   });
 });
 

@@ -26,6 +26,7 @@ import {
   describeApiOutbox,
   describeFailureReason,
   getApiOutboxFailureReasons,
+  retryFailedOncePerDay,
   type ApiOutboxItem,
 } from "../api/outbox";
 import { setSession } from "../storage";
@@ -387,6 +388,73 @@ describe("alasan gagal kirim", () => {
   it("antrean tanpa percobaan gagal → tidak ada alasan", () => {
     enqueueScanPush(scan("scn_baru"));
     expect(getApiOutboxFailureReasons()).toEqual([]);
+  });
+});
+
+describe("data yang dulu tertahan permanen", () => {
+  beforeEach(() => {
+    installFakeWindow();
+    pushMock.mockReset();
+    decideMock.mockReset();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    tokenRef.value = "tok";
+    deviceRef.value = { status: "unregistered" };
+  });
+
+  it("token perangkat tanpa petugas login → scan menunggu (tidak dikirim, jatah utuh), terkirim setelah ada yang login", async () => {
+    tokenRef.value = null;
+    deviceRef.value = { status: "approved", station: "SCP2", token: "dev-tok" };
+    setSession(null);
+    enqueueScanPush(scan("scn_tanpa_petugas"));
+
+    for (let i = 0; i < 6; i++) await flushApiOutbox();
+    expect(pushMock).not.toHaveBeenCalled();
+    let s = getApiOutboxSummary();
+    expect(s.pending).toBe(1);
+    expect(s.failed).toBe(0);
+
+    setSession({ id: "op7", email: "b@c", name: "Budi", role: "security" });
+    pushMock.mockResolvedValue({ ok: true, status: 201, data: {} });
+    await flushApiOutbox();
+    expect((pushMock.mock.calls[0][0] as { operatorId: string }).operatorId).toBe("op7");
+    s = getApiOutboxSummary();
+    expect(s.total).toBe(0);
+  });
+
+  it("keputusan cek KTP menunggu scan-nya terkirim lebih dulu (dulu 404 permanen)", async () => {
+    tokenRef.value = "tok";
+    const store = installFakeWindow();
+    const now = new Date().toISOString();
+    store.set(
+      "afvs.api.outbox",
+      JSON.stringify([
+        item({ id: "scn_x", status: "failed", attempts: 5, lastStatus: 400, lastError: "x", fields: { eventId: "scn_x" } as ApiOutboxItem["fields"] }),
+        item({ id: "scn_x#identity", identity: { match: true, decidedAt: now }, fields: { eventId: "scn_x" } as ApiOutboxItem["fields"] }),
+      ]),
+    );
+    await flushApiOutbox();
+    expect(decideMock).not.toHaveBeenCalled();
+    expect(getApiOutboxSummary().pending).toBe(1);
+  });
+
+  it("data ditolak server dicoba ulang sekali per tanggal", () => {
+    const store = installFakeWindow();
+    store.set(
+      "afvs.api.outbox",
+      JSON.stringify([item({ id: "a", status: "failed", attempts: 5, lastStatus: 400, lastError: "x" })]),
+    );
+    expect(retryFailedOncePerDay(new Date(2026, 11, 9, 8))).toBe(1);
+    expect(getApiOutboxSummary().failed).toBe(0);
+    // Hari yang sama: tidak diulang walau gagal lagi.
+    store.set(
+      "afvs.api.outbox",
+      JSON.stringify([item({ id: "a", status: "failed", attempts: 6, lastStatus: 400, lastError: "x" })]),
+    );
+    expect(retryFailedOncePerDay(new Date(2026, 11, 9, 20))).toBe(0);
+    // Besoknya dicoba lagi.
+    expect(retryFailedOncePerDay(new Date(2026, 11, 10, 1))).toBe(1);
   });
 });
 

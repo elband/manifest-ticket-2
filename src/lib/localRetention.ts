@@ -17,7 +17,7 @@
  * dibuat manual (hanya ada di perangkat).
  */
 
-import { getApiOutboxEventIds } from "./api/outbox";
+import { flushApiOutbox, getApiOutboxEventIds, retryFailedOncePerDay } from "./api/outbox";
 import { requestDeviceStatusReport } from "./api/deviceStatusReport";
 import { pruneAudit } from "./audit";
 import { facePhotoStore } from "./facePhotoStore";
@@ -89,6 +89,12 @@ export function startDailyHousekeeping(): () => void {
       console.warn("[retensi] arsip harian gagal", e);
     }
     void pruneSyncedLocalData();
+    // Data "ditolak server" dicoba ulang sekali per tanggal (lihat outbox).
+    try {
+      if (retryFailedOncePerDay() > 0) void flushApiOutbox({ maxItems: 100 }).catch(() => {});
+    } catch (e) {
+      console.warn("[retensi] kirim ulang data gagal", e);
+    }
   };
   // Jeda awal singkat: biarkan halaman selesai dimuat dulu.
   const first = window.setTimeout(run, 5_000);

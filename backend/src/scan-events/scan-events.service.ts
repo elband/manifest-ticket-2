@@ -379,7 +379,13 @@ export class ScanEventsService {
     // F-05: operator tak boleh mengakses scan station lain. Balas 404 (bukan 403)
     // agar keberadaan record tidak bisa dienumerasi lintas-station.
     if (!ev) throw new NotFoundException();
-    if (!isPrivileged(user.role) && ev.station !== user.station) {
+    // Pemilik scan selalu boleh: petugas yang melakukannya, atau perangkat yang
+    // mengirimnya. Scan dari kiosk tercatat dengan station PERANGKAT (mis.
+    // BLUESKY), sedangkan keputusan cek KTP-nya dikirim dengan token petugas
+    // yang station akunnya bisa lain/kosong → dulu ditolak 404 permanen.
+    const isOwner =
+      ev.operatorId === user.sub || (user.kind === "device" && ev.deviceId === user.sub);
+    if (!isOwner && !isPrivileged(user.role) && ev.station !== user.station) {
       throw new NotFoundException();
     }
     return ev;

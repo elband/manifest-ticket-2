@@ -23,6 +23,7 @@ import {
   apiPushScan,
   getApiUser,
   getDeviceState,
+  getToken,
   isAuthed,
 } from "./client";
 
@@ -484,6 +485,30 @@ export function retryAllApiFailed(): void {
   writeQueue(queue);
 }
 
+const LAST_FAILED_RETRY_KEY = "afvs.api.lastFailedRetry";
+
+/**
+ * Sekali per tanggal, coba kirim ulang data yang sudah "ditolak server". Data
+ * itu dulu berhenti dicoba selamanya, padahal penolakannya sering karena bug
+ * yang sudah diperbaiki (mis. petugas kosong, keputusan KTP mendahului
+ * scan-nya). Jatah percobaan tidak direset: ditolak lagi → langsung kembali
+ * "gagal" sampai besok, jadi server tak dibanjiri. Mengembalikan jumlah yang
+ * dihidupkan lagi.
+ */
+export function retryFailedOncePerDay(now = new Date()): number {
+  if (!isBrowser()) return 0;
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  try {
+    if (window.localStorage.getItem(LAST_FAILED_RETRY_KEY) === today) return 0;
+    const failed = readQueue().filter((q) => q.status === "failed").length;
+    if (failed > 0) retryAllApiFailed();
+    window.localStorage.setItem(LAST_FAILED_RETRY_KEY, today);
+    return failed;
+  } catch {
+    return 0;
+  }
+}
+
 export function clearApiOutbox(): void {
   writeQueue([]);
   writeMeta(EMPTY_META);
@@ -521,6 +546,25 @@ export async function flushApiOutbox(opts?: {
       .slice(0, max);
 
     for (const item of targets) {
+      // Keputusan cek KTP butuh scan-nya sudah ada di server — selagi scan itu
+      // masih di antrean, server menjawab 404 & jatah percobaan terbuang.
+      if (item.identity && readQueue().some((q) => !q.identity && q.id === item.fields.eventId)) {
+        skipped += 1;
+        continue;
+      }
+      // Item lama (sebelum ada operatorId) → atas nama petugas yang login sekarang.
+      const fields = item.identity
+        ? item.fields
+        : item.fields.operatorId
+          ? item.fields
+          : { ...item.fields, operatorId: getSession()?.id ?? null };
+      // Dengan token PERANGKAT server wajib tahu petugasnya. Tanpa petugas login
+      // (mis. kiosk di layar login) jangan kirim — dulu ditolak 400 lima kali
+      // lalu tertahan permanen padahal datanya benar. Tunggu ada yang login.
+      if (!item.identity && !fields.operatorId && !getToken()) {
+        skipped += 1;
+        continue;
+      }
       queue = readQueue().map((q) =>
         q.id === item.id ? { ...q, status: "syncing" as const } : q,
       );
@@ -533,10 +577,6 @@ export async function flushApiOutbox(opts?: {
         const faceBlob = item.faceCaptureId
           ? await facePhotoStore.get(item.faceCaptureId)
           : null;
-        // Item lama (sebelum ada operatorId) → atas nama petugas yang login sekarang.
-        const fields = item.fields.operatorId
-          ? item.fields
-          : { ...item.fields, operatorId: getSession()?.id ?? null };
         result = await apiPushScan(fields, faceBlob);
       }
 
